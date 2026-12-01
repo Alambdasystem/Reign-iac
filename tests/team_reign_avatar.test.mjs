@@ -197,3 +197,55 @@ test('mouth overlay follows object-fit cover crop in portrait and landscape', ()
   assert.ok(wide.radiusY < wide.radiusX/2, 'keep neural patch localized to lips and jaw');
   assert.equal(h.mouthGeometry(0,100), null);
 });
+
+test('timed cues control mouth and head independently and interruption clears both', async () => {
+  const h = harness(), {avatar, canvas} = h.create();
+  await avatar.ready;
+  avatar.setPlaybackState({active: true, level: .9, clockMs: 500,
+    motion: {mouthOpen: 0, mouthRound: .8, yaw: 5, nod: 1, tilt: NaN}});
+  h.advance();
+  assert.equal(canvas.dataset.mouth, '0.000', 'loud audio cannot force a timed closure open');
+  assert.equal(canvas.dataset.mouthRound, '0.800');
+  assert.equal(canvas.dataset.yaw, '3.000');
+  assert.equal(canvas.dataset.nod, '1.000');
+  assert.equal(canvas.dataset.tilt, '0.000');
+  avatar.stop();
+  assert.equal(canvas.dataset.mouthRound, '0.000');
+  assert.equal(canvas.dataset.nod, '0.000');
+  assert.equal(canvas.dataset.motionSource, 'audio-level');
+  avatar.destroy();
+});
+
+test('listening acknowledgment returns to neutral and cancels when a reply starts', async () => {
+  const h = harness(), {avatar, canvas} = h.create();
+  await avatar.ready;
+  avatar.acknowledgeSpeechEnd();
+  h.advance(210);
+  assert.equal(canvas.dataset.nod, '1.400');
+  avatar.acknowledgeSpeechEnd();
+  h.advance(220);
+  assert.equal(canvas.dataset.nod, '0.000');
+  h.advance(1200);
+  avatar.acknowledgeSpeechEnd();
+  h.advance(210);
+  assert.equal(canvas.dataset.nod, '1.400');
+  avatar.setPlaybackState({active: true, level: 0, clockMs: 0,
+    motion: {mouthOpen: 0, nod: 0}});
+  h.advance();
+  assert.equal(canvas.dataset.nod, '0.000');
+  avatar.stop();
+  h.advance();
+  assert.equal(canvas.dataset.nod, '0.000');
+  avatar.destroy();
+});
+
+test('the same fixture gives audio-level and articulated playback with silence on interruption', async () => {
+  const {demoPlayback} = await import('../services/ax/avatar-speech-demo.mjs');
+  assert.ok(demoPlayback(530, true, 'level').level > 0);
+  assert.equal(demoPlayback(530, true, 'level').motion, undefined);
+  assert.equal(demoPlayback(530, true, 'timed').motion.mouthOpen, 0);
+  assert.equal(demoPlayback(600, true, 'timed').motion.mouthRound, .85);
+  assert.equal(demoPlayback(350, true, 'timed').motion.mouthOpen, .82);
+  assert.equal(demoPlayback(600, false, 'timed').active, false);
+  assert.equal(demoPlayback(1600, true, 'timed').active, false);
+});

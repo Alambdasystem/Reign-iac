@@ -773,10 +773,16 @@ voiceController=REIGNVoice.createVoiceController({
     $('voiceCaption').textContent=(value.role==='user'?'You: ':'REIGN: ')+captionText;
   },
   onLevel(level){document.querySelector('.orb').style.setProperty('--voice-level',String(level));if(voiceUi.active)activity=Math.max(voiceUi.phase==='thinking'?.25:.06,level)},
+  onUserSpeechEnd() {
+    if (authenticated && !loggingOut && !logoutFailed && voiceUi.active)
+      reignPortrait?.acknowledgeSpeechEnd?.();
+  },
   onOutputLevel(level,playback){
     renderPlaybackDiagnostics(playback);
-    const speaking=authenticated&&!loggingOut&&!logoutFailed&&voiceUi.active&&!voiceUi.speakerBlocked&&
-      (playback?playback.active===true:level>0);
+    const speaking=authenticated&&!loggingOut&&!logoutFailed&&(
+      playback ? playback.active===true&&!playback.speakerBlocked
+        : voiceUi.active&&!voiceUi.speakerBlocked&&level>0
+    );
     const expression=speaking&&playback?.expressionSource==='model'?playback.expression:'neutral';
     if(reignPortrait?.setPlaybackState){
       reignPortrait.setPlaybackState({active:speaking,level:speaking?level:0,expression,

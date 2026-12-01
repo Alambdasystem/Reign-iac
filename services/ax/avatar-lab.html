@@ -53,6 +53,20 @@
       <aside class="controls-panel panel">
         <div class="panel-heading"><span class="step">03</span><h2>Explore the Lab</h2></div>
         <p class="control-note">REIGN’s everyday portrait is ready above. The optional editor lets you try new poses and expressions on this device.</p>
+        <details class="advanced-details" id="speechDemoPanel" hidden>
+          <summary>Compare speech motion</summary>
+          <div class="speech-demo">
+            <div class="portrait-stage reign-portrait speech-demo-portrait">
+              <canvas id="speechDemoCanvas" aria-label="REIGN speech comparison portrait"></canvas>
+            </div>
+            <label for="speechDemoMode">Motion</label>
+            <select id="speechDemoMode"><option value="level">Audio level</option><option value="timed">Timed mouth and head cues</option></select>
+            <p>Both modes use the same clip: “Bob moved the blue box.” Pause to interrupt the animation.</p>
+            <audio id="speechDemoAudio" controls preload="none" aria-label="Bob moved the blue box"></audio>
+            <button class="button secondary" id="speechDemoNod" type="button">Preview listening nod</button>
+            <p id="speechDemoStatus" role="status"></p>
+          </div>
+        </details>
         <details class="advanced-details" id="advancedDetails">
           <summary>Advanced neural editing <span aria-hidden="true">＋</span></summary>
           <div class="advanced-start" id="stageOverlay"><h3>Explore a different pose</h3><p>Load the optional neural model to edit this portrait on your device.</p><button class="button primary" id="startButton" type="button" disabled>Start neural editing <span aria-hidden="true">→</span></button><small>About 100 MB on first load. Uses more memory while open.</small></div>

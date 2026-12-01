@@ -154,6 +154,27 @@ async def portrait_ui_smoke(owner_context, origin, evidence):
             "Default REIGN preview downloaded or initialized the heavy neural runtime"
         await page.screenshot(path=str(evidence / "avatar-ready-without-setup.png"), full_page=True)
 
+        compare = page.locator("#speechDemoPanel")
+        assert not [request for request in requests if
+                    urlsplit(request["url"]).path in ("/assets/avatar-speech-demo.mjs", "/assets/reign-speech-demo.wav")], \
+            "Speech demo assets must load only when opened"
+        await compare.locator("summary").click()
+        demo = page.locator("#speechDemoCanvas")
+        clip = page.locator("#speechDemoAudio")
+        await expect(demo).to_have_attribute("data-ready", "true")
+        await expect(clip).to_have_attribute("src", "/assets/reign-speech-demo.wav")
+        await page.locator("#speechDemoMode").select_option("timed")
+        await clip.evaluate("async audio => { audio.playbackRate = .25; await audio.play(); }")
+        await expect(demo).to_have_attribute("data-motion-source", "timed")
+        await clip.evaluate("audio => audio.pause()")
+        await expect(demo).to_have_attribute("data-mouth", "0.000")
+        await expect(demo).to_have_attribute("data-mouth-round", "0.000")
+        await expect(demo).to_have_attribute("data-speaking", "false")
+        await compare.locator("summary").click()
+        await expect(demo).to_have_attribute("data-state", "destroyed")
+        await expect(clip).not_to_have_attribute("src", "/assets/reign-speech-demo.wav")
+
+
         # A real local image selection persists across navigation under this
         # verified account. It is not published or sent to a backend. The
         # isolated browser's IndexedDB is then checked with a second legitimate

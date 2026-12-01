@@ -91,6 +91,7 @@ uniform sampler2D poster;
 uniform sampler2D face;
 uniform vec3 pose;
 uniform float speaking;
+uniform float mouthRound;
 
 float feather(vec2 p, vec2 center, vec2 radius, float inner) {
   return 1.0 - smoothstep(inner, 1.0, length((p - center) / radius));
@@ -107,7 +108,9 @@ void main() {
   vec2 uv = p - shift * head;
   float eyes = feather(uv, vec2(.5, 93.0 / 256.0), vec2(.245, .095), .65);
   float lips = feather(uv, vec2(.5, .61), vec2(.115, .052), .55) * speaking;
-  gl_FragColor = mix(texture2D(poster, uv), texture2D(face, uv), max(eyes, lips));
+  vec2 faceUV = uv;
+  faceUV.x += (uv.x - .5) * mouthRound * .30 * lips;
+  gl_FragColor = mix(texture2D(poster, uv), texture2D(face, faceUV), max(eyes, lips));
 }`;
 
 function createLocalizedHead(source) {
@@ -121,7 +124,7 @@ function createLocalizedHead(source) {
   const shaders = [];
   const image = new Image();
   const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
-  let pose, speaking, ready = false, disposed = false;
+  let pose, speaking, round, ready = false, disposed = false;
 
   function destroy() {
     if (disposed) return;
@@ -153,6 +156,7 @@ function createLocalizedHead(source) {
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
     pose = gl.getUniformLocation(program, 'pose');
     speaking = gl.getUniformLocation(program, 'speaking');
+    round = gl.getUniformLocation(program, 'mouthRound');
     for (const [index, name] of ['poster', 'face'].entries()) {
       gl.activeTexture(gl.TEXTURE0 + index);
       gl.bindTexture(gl.TEXTURE_2D, textures[index]);
@@ -186,7 +190,7 @@ function createLocalizedHead(source) {
   image.onerror = destroy;
   image.src = '/assets/team-avatar-assets/idle-portrait.png';
   return {
-    paint(yaw, nod, tilt, active, width, height) {
+    paint(yaw, nod, tilt, active, width, height, mouthRound) {
       if (!ready || disposed || !width || !height) return;
       const size = Math.min(image.naturalWidth,
         Math.max(384, Math.ceil(Math.max(width, height) * (globalThis.devicePixelRatio || 1) / 64) * 64));
@@ -199,6 +203,7 @@ function createLocalizedHead(source) {
       if (reducedMotion?.matches) gl.uniform3f(pose, 0, 0, 0);
       else gl.uniform3f(pose, yaw, nod, tilt * Math.PI / 180);
       gl.uniform1f(speaking, active ? 1 : 0);
+      gl.uniform1f(round, mouthRound);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       layer.hidden = false;
     },
@@ -214,6 +219,8 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
   let expression = 0, previousExpression = 0, expressionChanged = 0;
   let playbackClock = null, lastPlaybackClock = null, expressionClock = false;
   let expressionSource = 'neutral', segment = 0, expressionProgress = 1, headYaw = 0;
+  let motion = null, nodStartedAt = -Infinity;
+  const bounded = (value, min, max) => Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : 0;
   let maskWidth = -1, maskHeight = -1, maskReady = false;
   function layoutMouthMask() {
     const width = canvas.clientWidth || canvas.parentElement?.clientWidth || 0;
@@ -240,6 +247,8 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     if (state) canvas.dataset.state = state;
     canvas.dataset.speaking = String(speaking && !dead);
     canvas.dataset.mouth = mouth.toFixed(3);
+    canvas.dataset.mouthRound = (motion?.mouthRound ?? 0).toFixed(3);
+    canvas.dataset.motionSource = motion ? 'timed' : 'audio-level';
     canvas.dataset.yaw = headYaw.toFixed(3);
     canvas.dataset.nod = headNod.toFixed(3);
     canvas.dataset.tilt = headTilt.toFixed(3);
@@ -300,6 +309,13 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
       : listening > .05 ? Math.sin(now / 390) * listening * 2.2 : 0;
     headTilt = speaking ? Math.sin((playbackClock ?? now) / 1600) * 1.8
       : listening > .05 ? Math.sin(now / 850) * listening * 1.6 : 0;
+    if (motion) {
+      mouth = motion.mouthOpen;
+      ({yaw: headYaw, nod: headNod, tilt: headTilt} = motion);
+    } else if (!speaking) {
+      const elapsed = now - nodStartedAt;
+      if (elapsed >= 0 && elapsed < 420) headNod = 1.4 * Math.sin(Math.PI * elapsed / 420) ** 2;
+    }
     const expressionTime = expressionClock && playbackClock !== null ? playbackClock : now;
     const transition = Math.min(1, Math.max(0, (expressionTime - expressionChanged) / 260));
     expressionProgress = transition;
@@ -322,8 +338,14 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
       for (const [col, weight] of yawWeights) stamp(dominant, 3, col, weight * blink, {top: 66, height: 54});
     }
     ctx.globalAlpha = 1;
-    head?.paint(headYaw, headNod, headTilt, speaking, maskWidth, maskHeight);
+    head?.paint(headYaw, headNod, headTilt, speaking, maskWidth, maskHeight, motion?.mouthRound ?? 0);
     paints++; diagnostics(); schedule();
+  }
+  function acknowledgeSpeechEnd() {
+    const now = performance.now();
+    if (dead || speaking || now - nodStartedAt < 1200) return;
+    nodStartedAt = now;
+    schedule();
   }
   function setListeningLevel(value) {
     if (dead) return;
@@ -335,6 +357,8 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
   function setSpeaking(value) {
     if (dead) return;
     speaking = value === true;
+    motion = null;
+    if (speaking) nodStartedAt = -Infinity;
     // Barge-in, end and logout close the mouth immediately, even if the next
     // browser animation frame is suspended. Never retain a previous speaker.
     if (!speaking) { level = 0; mouth = 0; headYaw = 0; }
@@ -355,8 +379,16 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
   function setPlaybackState(value = {}, redraw = true) {
     if (dead) return;
     speaking = value.active === true;
+    if (speaking) nodStartedAt = -Infinity;
+    motion = speaking && value.motion ? {
+      mouthOpen: bounded(value.motion.mouthOpen, 0, .9),
+      mouthRound: bounded(value.motion.mouthRound, 0, 1),
+      yaw: bounded(value.motion.yaw, -3, 3),
+      nod: bounded(value.motion.nod, -2.4, 2.4),
+      tilt: bounded(value.motion.tilt, -1.8, 1.8),
+    } : null;
     if (!speaking && value.expression === 'neutral') {
-      level = mouth = headYaw = 0; expression = previousExpression = 0; expressionChanged = 0;
+      level = mouth = headYaw = headNod = headTilt = 0; expression = previousExpression = 0; expressionChanged = 0;
       playbackClock = lastPlaybackClock = null; expressionClock = false;
       expressionSource = 'neutral'; expressionProgress = 1; segment = 0;
       diagnostics(); if (redraw) schedule(); return;
@@ -380,6 +412,7 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     diagnostics(); if (redraw) schedule();
   }
   function stop() {
+    nodStartedAt = -Infinity;
     listeningLevel = 0; listeningUpdatedAt = -Infinity; headNod = headTilt = 0;
     setPlaybackState({active: false, expression: 'neutral'});
   }
@@ -414,7 +447,7 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     if (!dead) { loaded = false; status('error', 'REIGN’s face could not load. Reload to try again.'); }
     return false;
   });
-  return {ready, setSpeaking, setSpeechLevel, setListeningLevel, setExpression, setPlaybackState, stop, destroy};
+  return {ready, acknowledgeSpeechEnd, setSpeaking, setSpeechLevel, setListeningLevel, setExpression, setPlaybackState, stop, destroy};
 }
 
 // The private interface remains a classic script; expose the same renderer

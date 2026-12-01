@@ -450,3 +450,14 @@ test('another tab’s signout clears this surface without owner server mutations
   assert.equal(h.node('console').hidden, true);
   assert.equal(h.storage.has('reign-session'), false);
 });
+
+test('a recovered output sample uses its own playback state before the UI refreshes', async () => {
+  const h = harness({voiceConfigured: true}); await h.ready();
+  const portrait = h.portraits[0];
+  h.voiceOptions.onState({active: true, phase: 'speaking', speakerBlocked: true, status: 'Blocked'});
+  h.voiceOptions.onOutputLevel(.5, {active: true, speakerBlocked: false, mediaTime: 1.5});
+  assert.equal(portrait.speaking, true);
+  assert.equal(portrait.level, .5);
+  h.voiceOptions.onOutputLevel(.5, {active: false, speakerBlocked: true, mediaTime: 1.5});
+  assert.equal(portrait.speaking, false);
+});
