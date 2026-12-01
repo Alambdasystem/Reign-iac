@@ -156,22 +156,55 @@ async def portrait_ui_smoke(owner_context, origin, evidence):
 
         compare = page.locator("#speechDemoPanel")
         assert not [request for request in requests if
-                    urlsplit(request["url"]).path in ("/assets/avatar-speech-demo.mjs", "/assets/reign-speech-demo.wav")], \
+                    urlsplit(request["url"]).path in ("/assets/avatar-speech-demo.mjs", "/assets/reign-speech-demo.wav", "/assets/avatar-head-rig.mjs")], \
             "Speech demo assets must load only when opened"
         await compare.locator("summary").click()
         demo = page.locator("#speechDemoCanvas")
         clip = page.locator("#speechDemoAudio")
         await expect(demo).to_have_attribute("data-ready", "true")
         await expect(clip).to_have_attribute("src", "/assets/reign-speech-demo.wav")
+        rig = page.locator("#speechRigCanvas")
+        await expect(rig).to_have_attribute("data-state", "ready")
+        # Sample the frame in the slider event task, before the default WebGL
+        # drawing buffer is discarded. Check real pixels as well as rig state.
+        turns = await page.evaluate("""() => {
+            const canvas = document.querySelector('#speechRigCanvas');
+            const gl = canvas.getContext('webgl');
+            const slider = document.querySelector('#speechRigTurn');
+            const render = value => {
+                slider.value = value;
+                slider.dispatchEvent(new Event('input', {bubbles: true}));
+                const sample = (x, y, width, height) => {
+                    const pixels = new Uint8Array(width * height * 4);
+                    gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                    return pixels;
+                };
+                return {head: sample(95, 90, 210, 260), shoulders: sample(85, 8, 230, 16)};
+            };
+            render(1);
+            const center = render(0), left = render(-30), right = render(30);
+            const delta = (a,b) => a.reduce((sum, value, i) => sum + Number(Math.abs(value - b[i]) > 8), 0);
+            return {left: delta(center.head,left.head), right: delta(center.head,right.head),
+                opposite: delta(left.head,right.head), shoulders: delta(center.shoulders,left.shoulders)
+                  + delta(center.shoulders,right.shoulders), error: gl.getError()};
+        }""")
+        assert turns["error"] == 0 and min(turns["left"], turns["right"], turns["opposite"]) > 1500, turns
+        assert turns["shoulders"] == 0, turns
+        await expect(rig).to_have_attribute("data-turn", "30.0")
+        await page.locator("#speechRigTurn").fill("0")
         await page.locator("#speechDemoMode").select_option("timed")
         await clip.evaluate("async audio => { audio.playbackRate = .25; await audio.play(); }")
         await expect(demo).to_have_attribute("data-motion-source", "timed")
+        await expect(rig).not_to_have_attribute("data-open", "0.00")
         await clip.evaluate("audio => audio.pause()")
         await expect(demo).to_have_attribute("data-mouth", "0.000")
         await expect(demo).to_have_attribute("data-mouth-round", "0.000")
         await expect(demo).to_have_attribute("data-speaking", "false")
+        await expect(rig).to_have_attribute("data-open", "0.00")
+        await expect(rig).to_have_attribute("data-round", "0.00")
         await compare.locator("summary").click()
         await expect(demo).to_have_attribute("data-state", "destroyed")
+        await expect(rig).to_have_attribute("data-state", "destroyed")
         await expect(clip).not_to_have_attribute("src", "/assets/reign-speech-demo.wav")
 
 

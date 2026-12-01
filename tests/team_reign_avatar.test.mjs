@@ -249,3 +249,16 @@ test('the same fixture gives audio-level and articulated playback with silence o
   assert.equal(demoPlayback(600, false, 'timed').active, false);
   assert.equal(demoPlayback(1600, true, 'timed').active, false);
 });
+
+test('3D rig keeps manual depth turns and uses the current timed or audio-level mouth state', async () => {
+  const {rigPose} = await import('../services/ax/avatar-head-rig.mjs');
+  const {demoPlayback} = await import('../services/ax/avatar-speech-demo.mjs');
+  assert.deepEqual(rigPose(null, -35), {yaw: -35, pitch: 0, roll: 0, open: 0, round: 0});
+  assert.equal(rigPose(demoPlayback(530, true, 'level'), 0).open > 0, true);
+  assert.equal(rigPose(demoPlayback(530, true, 'timed'), 0).open, 0);
+  assert.equal(rigPose(demoPlayback(600, true, 'timed'), 0).round, .85);
+  assert.notEqual(rigPose(demoPlayback(1070, true, 'timed'), 30).pitch, 0);
+  assert.equal(rigPose(demoPlayback(1070, true, 'timed'), 30, true).pitch, 0);
+  assert.deepEqual(rigPose(demoPlayback(600, false, 'timed'), 35),
+    {yaw: 35, pitch: 0, roll: 0, open: 0, round: 0});
+});

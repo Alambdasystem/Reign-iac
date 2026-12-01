@@ -16,3 +16,9 @@
 .speech-demo-portrait #speechDemoCanvas{mask-image:radial-gradient(ellipse var(--reign-eyes-rx) var(--reign-eyes-ry) at 50% var(--reign-eyes-center-y),#000 65%,transparent),radial-gradient(ellipse var(--reign-mouth-rx) var(--reign-mouth-ry) at 50% var(--reign-mouth-center-y),#000 55%,transparent)}
 .speech-demo audio,.speech-demo select{width:100%;min-width:0}
 .speech-demo p{margin:0}
+
+.speech-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:12px}
+.speech-comparison figure{min-width:0;margin:0}
+.speech-comparison figcaption{margin-top:4px;font-size:.85rem}
+.speech-rig-portrait{background:#1b151c}
+#speechRigStatus:empty{display:none}

@@ -56,8 +56,24 @@
         <details class="advanced-details" id="speechDemoPanel" hidden>
           <summary>Compare speech motion</summary>
           <div class="speech-demo">
-            <div class="portrait-stage reign-portrait speech-demo-portrait">
-              <canvas id="speechDemoCanvas" aria-label="REIGN speech comparison portrait"></canvas>
+            <div class="speech-comparison">
+              <figure>
+                <div class="portrait-stage reign-portrait speech-demo-portrait">
+                  <canvas id="speechDemoCanvas" aria-label="REIGN speech comparison portrait"></canvas>
+                </div>
+                <figcaption>2D portrait</figcaption>
+              </figure>
+              <figure id="speechRigFigure" hidden>
+                <div class="portrait-stage speech-rig-portrait">
+                  <canvas id="speechRigCanvas" width="400" height="400" aria-label="REIGN 3D head prototype"></canvas>
+                </div>
+                <figcaption>3D head prototype</figcaption>
+              </figure>
+            </div>
+            <p id="speechRigStatus" role="status"></p>
+            <div id="speechRigControls" hidden>
+              <label for="speechRigTurn">3D head turn <output id="speechRigAngle">0°</output></label>
+              <input id="speechRigTurn" type="range" min="-35" max="35" step="1" value="0">
             </div>
             <label for="speechDemoMode">Motion</label>
             <select id="speechDemoMode"><option value="level">Audio level</option><option value="timed">Timed mouth and head cues</option></select>

@@ -5,10 +5,21 @@ import { createPortraitPreferences, portraitAccountKey, portraitCrop, preparePor
 
 const $ = (id) => document.getElementById(id);
 const speechPanel = $('speechDemoPanel'), speechAudio = $('speechDemoAudio');
+const speechTurn = $('speechRigTurn');
+let speechRig = null, speechRigAbort, paintSpeechRig = null;
 let speechAvatar = null, speechDemoEpoch = 0, speechWaiting = false;
 
 function stopSpeechDemo() {
   speechDemoEpoch++;
+  speechRigAbort?.abort();
+  speechRig?.destroy();
+  speechRig = null;
+  paintSpeechRig = null;
+  $('speechRigFigure').hidden = true;
+  $('speechRigControls').hidden = true;
+  $('speechRigStatus').textContent = '';
+  speechTurn.value = '0';
+  $('speechRigAngle').textContent = '0°';
   if (speechAudio.src) {
     speechAudio.pause();
     speechAudio.removeAttribute('src');
@@ -29,28 +40,66 @@ speechPanel.addEventListener('toggle', async () => {
   try {
     const {demoPlayback} = await import('/assets/avatar-speech-demo.mjs');
     if (epoch !== speechDemoEpoch || closed || !speechPanel.open) return;
-    speechAvatar = createReignAvatar({
-      canvas: $('speechDemoCanvas'),
-      getPlaybackState: () => demoPlayback(
+    const readPlayback = () => demoPlayback(
         speechAudio.currentTime * 1000,
         !speechAudio.paused && !speechAudio.ended && !speechAudio.seeking &&
           !speechWaiting && speechAudio.readyState >= 2,
         $('speechDemoMode').value
-      ),
+    );
+    speechAvatar = createReignAvatar({
+      canvas: $('speechDemoCanvas'),
+      getPlaybackState: () => {
+        const playback = readPlayback();
+        paintSpeechRig?.(playback);
+        return playback;
+      },
     });
     const ready = await speechAvatar.ready;
     if (epoch !== speechDemoEpoch) return;
     if (!ready) throw Error('Portrait failed to load.');
     speechAudio.src = '/assets/reign-speech-demo.wav';
     $('speechDemoStatus').textContent = '';
+    void loadSpeechRig(readPlayback);
   } catch {
     if (epoch === speechDemoEpoch) $('speechDemoStatus').textContent = 'The comparison could not load. Close and reopen it to retry.';
   }
+});
+async function loadSpeechRig(readPlayback) {
+  const canvas = $('speechRigCanvas');
+  const abort = new AbortController();
+  speechRigAbort = abort;
+  const unavailable = () => {
+    if (abort.signal.aborted) return;
+    paintSpeechRig = null;
+    $('speechRigFigure').hidden = true;
+    $('speechRigControls').hidden = true;
+    $('speechRigStatus').textContent = 'The 3D preview is unavailable. You can still compare motion on the 2D portrait.';
+  };
+  try {
+    const {createHeadRig, rigPose} = await import('/assets/avatar-head-rig.mjs');
+    if (abort.signal.aborted) return;
+    const rig = await createHeadRig(canvas, abort.signal, unavailable);
+    if (abort.signal.aborted || !rig) { rig?.destroy(); return; }
+    speechRig = rig;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    paintSpeechRig = (playback = readPlayback()) =>
+      speechRig.paint(rigPose(playback, Number(speechTurn.value), reducedMotion.matches));
+    $('speechRigFigure').hidden = false;
+    $('speechRigControls').hidden = false;
+    paintSpeechRig();
+  } catch {
+    unavailable();
+  }
+}
+speechTurn.addEventListener('input', () => {
+  $('speechRigAngle').textContent = `${speechTurn.value}°`;
+  paintSpeechRig?.();
 });
 for (const event of ['pause', 'ended', 'seeking', 'waiting', 'error']) {
   speechAudio.addEventListener(event, () => {
     speechWaiting = event === 'waiting';
     speechAvatar?.stop();
+    paintSpeechRig?.({active: false});
   });
 }
 speechAudio.addEventListener('playing', () => { speechWaiting = false; });
