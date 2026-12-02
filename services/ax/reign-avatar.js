@@ -362,7 +362,9 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
         yaw: suppressPose ? 0 : headYaw * 4,
         pitch: suppressPose ? 0 : headNod * 4,
         roll: suppressPose ? 0 : headTilt,
-        open: speaking ? mouth : 0,
+        // The volume envelope was tuned for the 2D atlas. Use a smaller
+        // range for the physical jaw to avoid a wide opening on every vowel.
+        open: speaking ? mouth * (motion ? 1 : .60) : 0,
         round: speaking ? motion?.mouthRound ?? 0 : 0,
         blink,
       });
