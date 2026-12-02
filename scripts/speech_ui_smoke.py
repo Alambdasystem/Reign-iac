@@ -258,6 +258,8 @@ async def simulated_team_speech_ui(browser, storage_state, origin, evidence):
         rig = page.locator('[data-team-head-rig]')
         await expect(page.locator('#reignAvatar')).to_have_attribute('data-renderer', 'mesh-3d', timeout=15000)
         await expect(rig).to_be_visible()
+        fallback = page.locator('#reignMedia > .reign-head-motion:not([data-team-head-rig])')
+        await expect(fallback).to_be_hidden()
         await expect(rig).to_have_attribute('data-open', '0.00')
         result['localized_head_motion'] = await localized_head_motion(page)
         await expect(page.locator('#speakReply')).to_be_checked()
@@ -377,6 +379,7 @@ async def simulated_team_speech_ui(browser, storage_state, origin, evidence):
         await rig.evaluate("canvas => canvas.dispatchEvent(new Event('webglcontextlost'))")
         await expect(page.locator('#reignAvatar')).to_have_attribute('data-renderer', 'portrait')
         await expect(rig).to_have_count(0)
+        await expect(fallback).to_be_visible()
         await expect(page.locator('#reignAvatar')).to_have_attribute('data-ready', 'true')
         assert not errors, errors
         result.update(status='passed', timing=timing, sentence_gap_seconds=sentence_gap,

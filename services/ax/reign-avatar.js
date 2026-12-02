@@ -207,6 +207,7 @@ function createLocalizedHead(source) {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       layer.hidden = false;
     },
+    hide() { layer.hidden = true; },
     destroy,
   };
 }
@@ -365,6 +366,7 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
         round: speaking ? motion?.mouthRound ?? 0 : 0,
         blink,
       });
+      head?.hide();
       rigLayer.hidden = false;
       canvas.dataset.renderer = 'mesh-3d';
       paints++; diagnostics(); schedule(); return;
