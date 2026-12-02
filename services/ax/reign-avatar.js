@@ -207,13 +207,44 @@ function createLocalizedHead(source) {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       layer.hidden = false;
     },
+    hide() { layer.hidden = true; },
     destroy,
   };
 }
 
-export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel = null, getPlaybackState = null}) {
+export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel = null, getPlaybackState = null, render3D = false}) {
   const ctx = canvas.getContext('2d', {alpha: false});
-  let head = null;
+  let head = null, rig = null, rigLayer = null, rigAbort = null;
+  if (render3D) canvas.dataset.renderer = 'portrait';
+  const reducedMotion = render3D ? globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') : null;
+
+  function releaseRig() {
+    rigAbort?.abort();
+    rig?.destroy();
+    rigLayer?.remove();
+    rig = rigLayer = null;
+    canvas.dataset.renderer = 'portrait';
+  }
+  async function loadRig() {
+    const stage = canvas.parentElement;
+    if (!stage?.classList.contains('reign-portrait')) return;
+    const abort = rigAbort = new AbortController();
+    const layer = rigLayer = document.createElement('canvas');
+    layer.className = 'reign-head-motion reign-shared-head-3d';
+    layer.dataset.teamHeadRig = '';
+    layer.width = layer.height = 640;
+    layer.hidden = true;
+    layer.setAttribute('aria-hidden', 'true');
+    canvas.after(layer);
+    try {
+      const {createHeadRig} = await import('/assets/avatar-head-rig.mjs');
+      if (dead || abort.signal.aborted) return;
+      const loadedRig = await createHeadRig(layer, abort.signal, releaseRig);
+      if (dead || abort.signal.aborted || !loadedRig) { loadedRig?.destroy(); return; }
+      rig = loadedRig;
+      schedule();
+    } catch { releaseRig(); }
+  }
   let atlas = null, loaded = false, dead = false, speaking = false, level = 0, mouth = 0;
   let animation = null, lastPaint = -Infinity, lastTime = 0, paints = 0;
   let expression = 0, previousExpression = 0, expressionChanged = 0;
@@ -301,8 +332,8 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     mouth += (articulated - mouth) * (1 - Math.exp(-dt / (articulated > mouth ? 28 : 76)));
     headYaw = speaking ? speechHeadYaw({active: true, level: desired, clockMs: playbackClock, now}) : 0;
     // Small acknowledgement nods follow *incoming* speech activity while
-    // REIGN listens. These are display-only 2D gestures, not invented 3D
-    // rotations or an assertion that REIGN understood untranscribed words.
+    // REIGN listens. These display gestures use activity rather than an
+    // interpretation of the user's words.
     const recentlyListening = !speaking && now - listeningUpdatedAt < 240;
     const listening = recentlyListening ? Math.min(1, listeningLevel * 2.2) : 0;
     headNod = speaking ? Math.sin((playbackClock ?? now) / 270) * Math.min(2.4, desired * 2.7)
@@ -319,8 +350,29 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     const expressionTime = expressionClock && playbackClock !== null ? playbackClock : now;
     const transition = Math.min(1, Math.max(0, (expressionTime - expressionChanged) / 260));
     expressionProgress = transition;
+    const phase = now % 4700, blink = phase < 180 ? Math.sin(phase / 180 * Math.PI) : 0;
+    canvas.dataset.blink = blink.toFixed(3);
     const expressions = previousExpression === expression ? [[expression, 1]] :
       [[previousExpression, 1 - transition], [expression, transition]];
+    if (rig && maskWidth > 0 && maskHeight > 0) {
+      const clipExpressions = Object.fromEntries(expressions.map(([key, weight]) => [EXPRESSIONS[key], weight]));
+      const suppressPose = reducedMotion?.matches;
+      rig.paint({
+        ...clipExpressions,
+        yaw: suppressPose ? 0 : headYaw * 4,
+        pitch: suppressPose ? 0 : headNod * 4,
+        roll: suppressPose ? 0 : headTilt,
+        // The volume envelope was tuned for the 2D atlas. Use a smaller
+        // range for the physical jaw to avoid a wide opening on every vowel.
+        open: speaking ? mouth * (motion ? 1 : .60) : 0,
+        round: speaking ? motion?.mouthRound ?? 0 : 0,
+        blink,
+      });
+      head?.hide();
+      rigLayer.hidden = false;
+      canvas.dataset.renderer = 'mesh-3d';
+      paints++; diagnostics(); schedule(); return;
+    }
     // The full-resolution original owns the head. Center-column neural
     // mouth frames prevent blurred sideways motion inside the mouth mask.
     // Wider neural head turns remain blocked by the image-quality gate.
@@ -332,8 +384,6 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     for (const [exp, ew] of expressions) for (const [col, yw] of yawWeights) for (const [row, mw] of mouthWeights)
       stamp(exp, row, col, ew * yw * mw);
     ctx.globalCompositeOperation = 'source-over';
-    const phase = now % 4700, blink = phase < 180 ? Math.sin(phase / 180 * Math.PI) : 0;
-    canvas.dataset.blink = blink.toFixed(3);
     if (blink > .001) {
       const dominant = transition < .5 ? previousExpression : expression;
       for (const [col, weight] of yawWeights) stamp(dominant, 3, col, weight * blink, {top: 66, height: 54});
@@ -427,6 +477,7 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     if (animation !== null) cancelAnimationFrame(animation);
     animation = null;
     document.removeEventListener('visibilitychange', visibility);
+    releaseRig();
     head?.destroy(); head = null;
     canvas.width = canvas.height = 0;
     diagnostics('destroyed');
@@ -443,6 +494,7 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     // the matching CSS poster. The first paint needs no microphone or audio.
     paint(performance.now(), true);
     status('ready', 'REIGN is ready.');
+    if (render3D) void loadRig();
     return true;
   }).catch(() => {
     if (!dead) { loaded = false; status('error', 'REIGN’s face could not load. Reload to try again.'); }

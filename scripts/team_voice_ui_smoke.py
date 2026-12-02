@@ -248,6 +248,8 @@ async def continuous_team_voice_ui(browser, storage_state, origin, evidence):
     try:
         await page.goto(origin + '/team')
         await expect(page.locator('#reignAvatar')).to_have_attribute('data-ready','true')
+        await expect(page.locator('#reignAvatar')).to_have_attribute('data-renderer','mesh-3d',timeout=15000)
+        rig = page.locator('[data-team-head-rig]')
         stage = 'real_webrtc_negotiation_and_upstream_audio'
         await callspace_click(page, '#callspaceMic')
         await expect(page.locator('#liveVoiceDiagnostics')).to_have_attribute('data-active','true')
@@ -267,6 +269,7 @@ async def continuous_team_voice_ui(browser, storage_state, origin, evidence):
         await page.evaluate("__teamLiveVoice.finish('Synthetic first spoken question.')")
         await page.wait_for_function("""() => Number(document.querySelector('#reignAvatar').dataset.mouth) > .05 &&
             document.querySelector('#reignAvatar').dataset.expression === 'warm'""")
+        await expect(rig).not_to_have_attribute('data-open','0.00')
         playback_time = await page.locator('#reignLiveAudio').evaluate("""audio => {
             if (audio.paused || audio.muted || !audio.srcObject?.active) throw Error('Live native output was not playing');
             return audio.currentTime;
@@ -293,7 +296,8 @@ async def continuous_team_voice_ui(browser, storage_state, origin, evidence):
         stage = 'barge_in_and_subsequent_turns'
         await page.evaluate('__teamLiveVoice.begin()')
         await page.wait_for_function("""count => __teamLiveVoice.sent.filter(value => value.type === 'output_audio_buffer.clear').length > count &&
-            Number(document.querySelector('#reignAvatar').dataset.mouth) < .001""", arg=clears)
+            Number(document.querySelector('#reignAvatar').dataset.mouth) < .001 &&
+            document.querySelector('[data-team-head-rig]').dataset.open === '0.00'""", arg=clears)
         await page.evaluate("__teamLiveVoice.finish('Synthetic second spoken question.')")
         await page.wait_for_function("""() => Number(document.querySelector('#reignAvatar').dataset.mouth) > .05 &&
             document.querySelector('#reignAvatar').dataset.expression === 'concerned'""")

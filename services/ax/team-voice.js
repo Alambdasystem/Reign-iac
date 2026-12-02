@@ -192,6 +192,7 @@ export function createTeamVoice(deps = {}) {
     onLevel: level => deps.onLevel?.(level),
     onOutputLevel: (level, value) => deps.onOutputLevel?.(level, value),
     onUserSpeechStart: () => deps.onUserSpeechStart?.(),
+    onUserSpeechEnd: () => deps.onUserSpeechEnd?.(),
   });
   async function start({roomId, connectionId}) {
     if (disposed || lastState.active || !roomId || !connectionId) return;

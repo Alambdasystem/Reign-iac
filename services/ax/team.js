@@ -81,6 +81,7 @@ export function createTeamWorkspace(deps = {}) {
       if (state.liveVoice.active && !state.liveVoice.muted) avatar.setListeningLevel?.(value);
     },
     onUserSpeechStart() { avatar.startLivePlayback?.(); },
+    onUserSpeechEnd() { if (usable()) avatar.acknowledgeSpeechEnd?.(); },
     onOutputLevel(level, playback) {
       const active = usable() && playback?.active === true;
       avatar.setLivePlayback?.({active, level: active ? level : 0,
