@@ -83,7 +83,8 @@ async function loadSpeechRig(readPlayback) {
     speechRig = rig;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     paintSpeechRig = (playback = readPlayback()) =>
-      speechRig.paint(rigPose(playback, Number(speechTurn.value), reducedMotion.matches));
+      speechRig.paint({...rigPose(playback, Number(speechTurn.value), reducedMotion.matches),
+        blink: Number($('speechDemoCanvas').dataset.blink) || 0});
     $('speechRigFigure').hidden = false;
     $('speechRigControls').hidden = false;
     paintSpeechRig();

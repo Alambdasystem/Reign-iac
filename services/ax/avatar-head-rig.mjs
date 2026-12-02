@@ -1,5 +1,5 @@
 // Avatar Lab's reference-fitted mesh. Face UVs project the existing frontal
-// portrait; unobserved surfaces use modeled silhouettes and flat materials.
+// portrait; synthesized side reference views add texture to the modeled depth.
 const radians = degrees => degrees * Math.PI / 180;
 const limit = (value, min, max) => Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : 0;
 
@@ -16,116 +16,202 @@ export function rigPose(playback, turn, reducedMotion = false) {
   };
 }
 
-function headGeometry() {
+export function readHeadRig(bytes) {
+  const header = new DataView(bytes);
+  if (header.getUint32(0,true) !== 0x46546c67 || header.getUint32(4,true) !== 2 ||
+      header.getUint32(8,true) !== bytes.byteLength || header.getUint32(16,true) !== 0x4e4f534a)
+    throw Error('Invalid head asset');
+  const jsonLength = header.getUint32(12,true);
+  const model = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,jsonLength)));
+  const chunk = 20 + jsonLength;
+  if (header.getUint32(chunk+4,true) !== 0x004e4942) throw Error('Missing head geometry');
+  const binary = chunk + 8;
+  const types = {5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array};
+  const widths = {SCALAR:1, VEC2:2, VEC3:3, VEC4:4, MAT4:16};
+  const data = (Type, id, offset, length) => {
+    const view = model.bufferViews[id];
+    if (!Type || !view || view.byteStride || view.buffer !== 0) throw Error('Unsupported head geometry');
+    return new Type(bytes,binary+(view.byteOffset||0)+(offset||0),length);
+  };
+  const take = id => {
+    const accessor = model.accessors[id];
+    const Type = types[accessor.componentType], width = widths[accessor.type];
+    const length = accessor.count*width;
+    if (!Type || !length) throw Error('Unsupported head geometry');
+    const dense = accessor.bufferView === undefined ? new Type(length)
+      : data(Type,accessor.bufferView,accessor.byteOffset,length);
+    if (!accessor.sparse) return dense;
+    const {count,indices,values} = accessor.sparse;
+    const map = data(types[indices.componentType],indices.bufferView,indices.byteOffset,count);
+    const changes = data(Type,values.bufferView,values.byteOffset,count*width);
+    const result = dense.slice();
+    for (let k=0; k<count; k++) result.set(changes.subarray(k*width,(k+1)*width),map[k]*width);
+    return result;
+  };
+  const meshNode = model.nodes.find(node => node.name === 'REIGN head');
+  const mesh = model.meshes[meshNode.mesh], skin = model.skins[meshNode.skin];
+  const joints = skin.joints.map(id => model.nodes[id].name);
+  const head = joints.indexOf('Head'), jaw = joints.indexOf('Jaw');
+  const targets = mesh.extras.targetNames;
+  const roundKey = targets.indexOf('LipRound'), blinkKey = targets.indexOf('Blink');
+  if ([head,jaw,roundKey,blinkKey].includes(-1)) throw Error('Incomplete head rig');
+  const binds = take(skin.inverseBindMatrices);
+  const pivot = joint => Array.from(binds.subarray(joint*16+12,joint*16+15),value=>-value);
   const vertices = [], indices = [];
-  function surface(material, moving, center, scale, detail) {
-    const columns = 64, rows = 48, first = vertices.length / 5;
-    for (let row = 0; row <= rows; row++) {
-      const latitude = row / rows * Math.PI;
-      for (let column = 0; column <= columns; column++) {
-        const longitude = column / columns * Math.PI * 2;
-        const x = center[0] + scale[0] * Math.sin(latitude) * Math.sin(longitude);
-        const y = center[1] + scale[1] * Math.cos(latitude);
-        const z = center[2] + scale[2] * Math.sin(latitude) * Math.cos(longitude);
-        vertices.push(x, y, detail?.(x, y, z) ?? z, material, moving);
-        if (row < rows && column < columns) {
-          const a = first + row * (columns + 1) + column, b = a + columns + 1;
-          indices.push(a, b, a + 1, a + 1, b, b + 1);
-        }
+  const materials = ['Portrait','Mouth interior','Upper teeth','Tongue'];
+  for (const primitive of mesh.primitives) {
+    const first = vertices.length/16;
+    const a = primitive.attributes;
+    const position = take(a.POSITION), uv = take(a.TEXCOORD_1), surface = take(a.TEXCOORD_0), ids = take(a.JOINTS_0), weights = take(a.WEIGHTS_0);
+    const round = take(primitive.targets[roundKey].POSITION), blink = take(primitive.targets[blinkKey].POSITION);
+    const part = materials.indexOf(model.materials[primitive.material].name);
+    if (part < 0) throw Error('Unknown head material');
+    for (let i=0; i<position.length/3; i++) {
+      let headWeight = 0, jawWeight = 0;
+      for (let j=i*4; j<i*4+4; j++) {
+        if (ids[j] === head) headWeight += weights[j];
+        if (ids[j] === jaw) jawWeight += weights[j];
       }
+      vertices.push(...position.subarray(i*3,i*3+3), ...uv.subarray(i*2,i*2+2),
+        headWeight,jawWeight,part,...round.subarray(i*3,i*3+3),...blink.subarray(i*3,i*3+3),...surface.subarray(i*2,i*2+2));
     }
+    for (const index of take(primitive.indices)) indices.push(first+index);
   }
-  const bump = (x, y, cx, cy, rx, ry) => Math.exp(-(((x-cx)/rx)**2 + ((y-cy)/ry)**2));
-  surface(0, 0, [0, -1.12, -.03], [1.08, .34, .42]); // shoulders
-  surface(1, 0, [0, -.75, -.09], [.27, .47, .26]); // neck
-  surface(2, 1, [0, .00, -.24], [.67, .88, .36]); // back of hair
-  for (const side of [-1, 1]) {
-    surface(1, 1, [.55 * side, -.07, -.07], [.115, .19, .12]); // ears
-  }
-  surface(3, 1, [0, .08, 0], [.60, .77, .53], (x,y,z) =>
-    z + Math.max(0, z) * (
-      .36 * bump(x,y,0,-.03,.13,.20) -
-      .11 * (bump(x,y,.22,.19,.12,.10) + bump(x,y,-.22,.19,.12,.10))
-    ));
-  surface(4, 1, [0, -.29, .502], [.158, .034, .023]); // mouth interior
-  return {vertices: new Float32Array(vertices), indices: new Uint16Array(indices)};
+  const plate = vertices.length/16;
+  if (plate+4 > 65535) throw Error('Head geometry exceeds WebGL index range');
+  for (const [u,v] of [[0,0],[1,0],[0,1],[1,1]]) vertices.push(u-.5,.5-v,-.8,u,v,0,0,4,0,0,0,0,0,0,u,v);
+  indices.push(plate,plate+2,plate+1,plate+1,plate+2,plate+3);
+  const portrait = model.materials.find(material => material.name === 'Portrait');
+  const texture = model.textures[portrait.pbrMetallicRoughness.baseColorTexture.index];
+  const encoded = model.images[texture.source];
+  const view = model.bufferViews[encoded.bufferView];
+  const albedo = new Blob([new Uint8Array(bytes,binary+(view.byteOffset||0),view.byteLength)],{type:encoded.mimeType});
+  return {vertices:new Float32Array(vertices),indices:new Uint16Array(indices),headPivot:pivot(head),jawPivot:pivot(jaw),albedo};
 }
 
 const vertex = `
 attribute vec3 point;
-attribute vec2 type;
+attribute vec2 uv;
+attribute vec2 surface;
+attribute vec3 skin;
+attribute vec3 lipRound;
+attribute vec3 eyelid;
 uniform vec3 pose;
-uniform vec2 mouth;
-varying mediump vec3 rest;
-varying mediump vec3 position;
+uniform vec3 headPivot;
+uniform vec3 jawPivot;
+uniform vec3 face;
+varying highp vec2 sourceUV;
+varying highp vec3 posedPoint;
+varying highp vec2 skinUV;
 varying mediump float material;
 
+mat2 turn(float angle) { return mat2(cos(angle),-sin(angle),sin(angle),cos(angle)); }
+
+vec3 rotateHead(vec3 p) {
+  p -= headPivot;
+  p.xz = turn(pose.x) * p.xz;
+  p.yz = turn(pose.y) * p.yz;
+  p.xy = turn(pose.z) * p.xy;
+  return p + headPivot;
+}
+
 void main() {
-  rest = point;
-  material = type.x;
-  vec3 p = point;
-  if (material == 3.0) {
-    float front = smoothstep(.12, .42, p.z);
-    float jaw = 1. - smoothstep(-.64, -.25, p.y);
-    p.y -= mouth.x * .11 * jaw * front;
-    vec2 lipOffset = vec2(p.x/.23, (p.y+.29)/.13);
-    float lip = exp(-dot(lipOffset, lipOffset)) * front;
-    p.x *= 1. - mouth.y * lip * .20;
-    p.z += mouth.y * lip * .044;
-  }
-  if (material == 4.0) {
-    p.y = -.29 + (p.y+.29) * mouth.x * 1.4 - mouth.x * .025;
-    p.x *= 1. - mouth.y * .25;
-    p.z += mouth.y * .036;
-    if (mouth.x < .025) p.z -= .08;
-  }
-  if (type.y > .5) {
-    p.y += .55;
-    p.xz = mat2(cos(pose.x), -sin(pose.x), sin(pose.x), cos(pose.x)) * p.xz;
-    p.yz = mat2(cos(pose.y), -sin(pose.y), sin(pose.y), cos(pose.y)) * p.yz;
-    p.xy = mat2(cos(pose.z), -sin(pose.z), sin(pose.z), cos(pose.z)) * p.xy;
-    p.y -= .55;
-  }
-  position = p;
-  float distance = 3.9 - p.z;
-  gl_Position = vec4(p.x * 2.85, (p.y+.20) * 2.85, .2 * distance - 1.2, distance);
+  sourceUV = uv;
+  skinUV = surface;
+  material = skin.z;
+  vec3 p = point + lipRound * face.y + eyelid * face.z;
+  vec3 jaw = p - jawPivot;
+  jaw.yz = turn(-face.x * .47) * jaw.yz;
+  jaw += jawPivot;
+  p = p * (1.-skin.x-skin.y) + rotateHead(p)*skin.x + rotateHead(jaw)*skin.y;
+  posedPoint = p;
+  // One camera for every angle. The planar background stays in screen space.
+  float perspective = material > 3.5 ? 1. : 1. - p.z*.165;
+  gl_Position = vec4(p.xy*2., -p.z, perspective);
 }`;
 
 const fragment = `
-precision mediump float;
+#ifdef GL_OES_standard_derivatives
+#extension GL_OES_standard_derivatives : enable
+#endif
+precision highp float;
 uniform sampler2D portrait;
-varying mediump vec3 rest;
-varying mediump vec3 position;
+uniform sampler2D albedo;
+uniform vec2 frameSize;
+uniform vec3 pose;
+varying highp vec2 sourceUV;
+varying highp vec3 posedPoint;
+varying highp vec2 skinUV;
 varying mediump float material;
+vec3 visibleNormal() {
+#ifdef GL_OES_standard_derivatives
+  return normalize(cross(dFdx(posedPoint), dFdy(posedPoint)));
+#else
+  return normalize(vec3(posedPoint.x*2., .2, 1.));
+#endif
+}
 void main() {
-  vec3 skin = vec3(.65,.43,.31);
+  vec3 normal = visibleNormal();
+  vec2 uv = clamp(sourceUV, .001, .999);
   float part = floor(material + .5);
-  vec3 color = skin;
-  if (part == 0.0) color = vec3(.122,.111,.124);
-  if (part == 2.0) color = vec3(.135,.095,.08);
-  if (part == 4.0) color = vec3(.19,.072,.068);
-  if (part == 3.0) {
-    vec2 uv = vec2(.5+rest.x*.42, .482-rest.y*.47);
-    vec3 textureColor = texture2D(portrait, clamp(uv, .01, .99)).rgb;
-    float face = smoothstep(.02,.32,rest.z);
-    vec3 side = mix(skin, vec3(.15,.10,.085), smoothstep(.32,.57,rest.y) * (1.-face));
-    color = mix(side, textureColor, face);
+  if (part == 1. || part == 3.) {
+    float softLight = max(0.,dot(normal,normalize(vec3(-.18,.39,.90))));
+    vec3 tint = part == 1. ? vec3(.17,.061,.068) : vec3(.35,.13,.145);
+    gl_FragColor = vec4(tint * (.62+.30*softLight),1.);
+    return;
   }
-  float shade = .83 + .17 * smoothstep(-.55,.54,position.z)
-    + .07 * smoothstep(0.,.6,position.y);
-  gl_FragColor = vec4(color * shade, 1.);
+  if (part == 2.) {
+    float curve = max(0.,dot(normal,normalize(vec3(-.27,.5,.78))));
+    float highlight = pow(max(0.,dot(normal,normalize(vec3(-.18,.34,.92)))),12.);
+    float tooth = .965 + .035*cos(posedPoint.x*730.);
+    vec3 enamel = vec3(.83,.775,.69) * tooth * (.68 + .27*curve);
+    gl_FragColor = vec4(enamel + vec3(.10,.085,.063)*highlight,1.);
+    return;
+  }
+  vec3 original = texture2D(portrait,uv).rgb;
+  if (part == 4.) {
+    // Restore a background behind the rotating silhouette from adjacent
+    // portrait pixels. Preserve the original shirt and lower neck.
+    float body = .82 + .092 * (1. - smoothstep(.10,.38,abs(uv.x-.5)));
+    float center = 1. - smoothstep(.34,.48,abs(uv.x-.5));
+    float head = center * (1. - smoothstep(body-.012,body+.01,uv.y));
+    vec3 left = texture2D(portrait,vec2(min(uv.x,.13),uv.y)).rgb;
+    vec3 right = texture2D(portrait,vec2(max(uv.x,.87),uv.y)).rgb;
+    gl_FragColor = vec4(mix(original,mix(left,right,smoothstep(.13,.87,uv.x)),head),1.);
+    return;
+  }
+  vec4 surfaceColor = texture2D(albedo,skinUV);
+  if (surfaceColor.a < .52) discard;
+  vec3 color = surfaceColor.rgb;
+  float key = dot(normal,normalize(vec3(-.29,.50,.82)));
+  float form = .87 + .19 * smoothstep(-.25,.93,key);
+  color *= mix(1.,form,smoothstep(.04,.34,abs(pose.x)));
+  // The central neck crosses into the original collar before the mesh ends.
+  float collar = smoothstep(.785,.88,uv.y) * (1. - smoothstep(.105,.228,abs(uv.x-.5)));
+  vec2 screen = vec2(gl_FragCoord.x/frameSize.x,1.-gl_FragCoord.y/frameSize.y);
+  color = mix(color,texture2D(portrait,screen).rgb,collar);
+  gl_FragColor = vec4(color,1.);
 }`;
 
 export async function createHeadRig(canvas, signal, unavailable) {
   const portrait = new Image();
   portrait.src = '/assets/team-avatar-assets/idle-portrait.png';
-  await portrait.decode();
+  const [geometry] = await Promise.all([
+    fetch('/assets/team-avatar-assets/reign-lab-head.glb', {signal}).then(response => {
+      if (!response.ok) throw Error('Could not load the head rig');
+      return response.arrayBuffer();
+    }).then(readHeadRig),
+    portrait.decode(),
+  ]);
   if (signal.aborted) return null;
   const gl = canvas.getContext('webgl', {alpha: false, depth: true, antialias: true});
   if (!gl) throw Error('WebGL unavailable');
+  gl.getExtension('OES_standard_derivatives');
+  const albedo = await createImageBitmap(geometry.albedo);
+  if (signal.aborted) { albedo.close(); return null; }
   const program = gl.createProgram();
   const shaders = [], buffers = [];
-  const texture = gl.createTexture();
+  const textures = [];
   let disposed = false;
   function destroy() {
     if (disposed) return;
@@ -133,7 +219,7 @@ export async function createHeadRig(canvas, signal, unavailable) {
     canvas.removeEventListener('webglcontextlost', lost);
     for (const buffer of buffers) gl.deleteBuffer(buffer);
     for (const shader of shaders) gl.deleteShader(shader);
-    gl.deleteTexture(texture);
+    for (const texture of textures) gl.deleteTexture(texture);
     gl.deleteProgram(program);
     canvas.dataset.state = 'destroyed';
   }
@@ -151,29 +237,37 @@ export async function createHeadRig(canvas, signal, unavailable) {
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error('Could not link head shader');
     gl.useProgram(program);
-    const geometry = headGeometry();
     for (const [target, data] of [[gl.ARRAY_BUFFER, geometry.vertices], [gl.ELEMENT_ARRAY_BUFFER, geometry.indices]]) {
       const buffer = gl.createBuffer();
       buffers.push(buffer);
       gl.bindBuffer(target, buffer);
       gl.bufferData(target, data, gl.STATIC_DRAW);
     }
-    for (const [name, size, offset] of [['point', 3, 0], ['type', 2, 12]]) {
+    for (const [name, size, offset] of [['point',3,0], ['uv',2,12], ['skin',3,20], ['lipRound',3,32], ['eyelid',3,44], ['surface',2,56]]) {
       const attribute = gl.getAttribLocation(program, name);
       gl.enableVertexAttribArray(attribute);
-      gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 20, offset);
+      gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 64, offset);
     }
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, portrait);
+    for (const [unit, [name, image]] of [['portrait', portrait], ['albedo', albedo]].entries()) {
+      const texture = gl.createTexture();
+      textures.push(texture);
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      gl.uniform1i(gl.getUniformLocation(program, name), unit);
+    }
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(.107, .084, .11, 1);
     gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.uniform2f(gl.getUniformLocation(program, 'frameSize'),canvas.width,canvas.height);
     const pose = gl.getUniformLocation(program, 'pose');
-    const mouth = gl.getUniformLocation(program, 'mouth');
+    const face = gl.getUniformLocation(program, 'face');
+    gl.uniform3fv(gl.getUniformLocation(program, 'headPivot'), geometry.headPivot);
+    gl.uniform3fv(gl.getUniformLocation(program, 'jawPivot'), geometry.jawPivot);
     if (gl.getError() !== gl.NO_ERROR) throw Error('Could not allocate head geometry');
     canvas.addEventListener('webglcontextlost', lost, {once: true});
     canvas.dataset.state = 'ready';
@@ -181,11 +275,11 @@ export async function createHeadRig(canvas, signal, unavailable) {
     return {
       paint(frame) {
         if (disposed || (lastFrame && frame.yaw === lastFrame.yaw && frame.pitch === lastFrame.pitch &&
-            frame.roll === lastFrame.roll && frame.open === lastFrame.open && frame.round === lastFrame.round)) return;
+            frame.roll === lastFrame.roll && frame.open === lastFrame.open && frame.round === lastFrame.round && frame.blink === lastFrame.blink)) return;
         lastFrame = frame;
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniform3f(pose, radians(frame.yaw), radians(frame.pitch), radians(frame.roll));
-        gl.uniform2f(mouth, frame.open, frame.round);
+        gl.uniform3f(face, frame.open, frame.round, frame.blink || 0);
         gl.drawElements(gl.TRIANGLES, geometry.indices.length, gl.UNSIGNED_SHORT, 0);
         canvas.dataset.turn = frame.yaw.toFixed(1);
         canvas.dataset.open = frame.open.toFixed(2);
@@ -196,5 +290,7 @@ export async function createHeadRig(canvas, signal, unavailable) {
   } catch (error) {
     destroy();
     throw error;
+  } finally {
+    albedo.close();
   }
 }

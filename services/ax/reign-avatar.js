@@ -333,6 +333,7 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
       stamp(exp, row, col, ew * yw * mw);
     ctx.globalCompositeOperation = 'source-over';
     const phase = now % 4700, blink = phase < 180 ? Math.sin(phase / 180 * Math.PI) : 0;
+    canvas.dataset.blink = blink.toFixed(3);
     if (blink > .001) {
       const dominant = transition < .5 ? previousExpression : expression;
       for (const [col, weight] of yawWeights) stamp(dominant, 3, col, weight * blink, {top: 66, height: 54});

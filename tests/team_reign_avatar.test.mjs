@@ -262,3 +262,34 @@ test('3D rig keeps manual depth turns and uses the current timed or audio-level 
   assert.deepEqual(rigPose(demoPlayback(600, false, 'timed'), 35),
     {yaw: 35, pitch: 0, roll: 0, open: 0, round: 0});
 });
+
+test('the bundled Blender rig has independent jaw weights and editable facial targets', async () => {
+  const {readHeadRig} = await import('../services/ax/avatar-head-rig.mjs');
+  const source = fs.readFileSync(new URL('../services/ax/team-avatar-assets/reign-lab-head.glb', import.meta.url));
+  const rig = readHeadRig(Uint8Array.from(source).buffer);
+  const {vertices, indices, headPivot, jawPivot} = rig;
+  assert.ok(vertices.length > 9000 * 16 && indices.length > 50000);
+  assert.ok(Math.abs(headPivot[1] + .315) < .001);
+  assert.ok(Math.abs(jawPivot[2] - .105) < .001);
+  const regions = new Set();
+  let movingJaw = false, rounded = false, blink = false;
+  for (let offset = 0; offset < vertices.length; offset += 16) {
+    regions.add(vertices[offset + 7]);
+    movingJaw ||= vertices[offset + 6] > .6 && vertices[offset + 5] < .4;
+    rounded ||= vertices[offset + 10] > .01;
+    blink ||= Math.abs(vertices[offset + 12]) > .005;
+  }
+  assert.deepEqual([...regions].sort(), [0,1,2,3,4]);
+  assert.ok(movingJaw && rounded && blink);
+  assert.equal(rig.albedo.type,'image/png');
+  assert.ok(rig.albedo.size > 10000);
+  assert.equal(new Uint8Array(await rig.albedo.arrayBuffer())[25],6,'the baked PNG includes its silhouette alpha channel');
+  assert.throws(() => readHeadRig(new ArrayBuffer(20)), /Invalid head asset/);
+});
+
+test('the 3D renderer keeps one surface texture and uses the real shaded dental geometry', () => {
+  const source = fs.readFileSync(new URL('../services/ax/avatar-head-rig.mjs', import.meta.url), 'utf8');
+  assert.match(source, /texture2D\(albedo,skinUV\)/);
+  assert.doesNotMatch(source, /sideWeight|sideReferences|rig-side-references/);
+  assert.match(source, /vec3\(\.83,\.775,\.69\)/, 'teeth use shaded ivory enamel');
+});
