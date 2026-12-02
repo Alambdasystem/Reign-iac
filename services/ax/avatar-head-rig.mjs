@@ -100,6 +100,7 @@ uniform vec3 pose;
 uniform vec3 headPivot;
 uniform vec3 jawPivot;
 uniform vec3 face;
+uniform vec3 expression;
 varying highp vec2 sourceUV;
 varying highp vec3 posedPoint;
 varying highp vec2 skinUV;
@@ -120,6 +121,16 @@ void main() {
   skinUV = surface;
   material = skin.z;
   vec3 p = point + lipRound * face.y + eyelid * face.z;
+  // The existing expression cues deform the mesh independently of the jaw.
+  float front = smoothstep(.10,.19,point.z);
+  vec2 corner = vec2((abs(uv.x-.51)-.061)/.027,(uv.y-.616)/.032);
+  vec2 brow = vec2((abs(uv.x-.51)-.105)/.063,(uv.y-.348)/.030);
+  vec2 inner = vec2((abs(uv.x-.51)-.057)/.043,(uv.y-.350)/.032);
+  p.y += front * (
+    .011 * expression.x * exp(-dot(corner,corner))
+    + .009 * expression.y * exp(-dot(brow,brow))
+    + .008 * expression.z * exp(-dot(inner,inner))
+  );
   vec3 jaw = p - jawPivot;
   jaw.yz = turn(-face.x * .47) * jaw.yz;
   jaw += jawPivot;
@@ -266,6 +277,7 @@ export async function createHeadRig(canvas, signal, unavailable) {
     gl.uniform2f(gl.getUniformLocation(program, 'frameSize'),canvas.width,canvas.height);
     const pose = gl.getUniformLocation(program, 'pose');
     const face = gl.getUniformLocation(program, 'face');
+    const expression = gl.getUniformLocation(program, 'expression');
     gl.uniform3fv(gl.getUniformLocation(program, 'headPivot'), geometry.headPivot);
     gl.uniform3fv(gl.getUniformLocation(program, 'jawPivot'), geometry.jawPivot);
     if (gl.getError() !== gl.NO_ERROR) throw Error('Could not allocate head geometry');
@@ -275,11 +287,13 @@ export async function createHeadRig(canvas, signal, unavailable) {
     return {
       paint(frame) {
         if (disposed || (lastFrame && frame.yaw === lastFrame.yaw && frame.pitch === lastFrame.pitch &&
-            frame.roll === lastFrame.roll && frame.open === lastFrame.open && frame.round === lastFrame.round && frame.blink === lastFrame.blink)) return;
+            frame.roll === lastFrame.roll && frame.open === lastFrame.open && frame.round === lastFrame.round && frame.blink === lastFrame.blink &&
+            frame.warm === lastFrame.warm && frame.thoughtful === lastFrame.thoughtful && frame.concerned === lastFrame.concerned)) return;
         lastFrame = frame;
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniform3f(pose, radians(frame.yaw), radians(frame.pitch), radians(frame.roll));
         gl.uniform3f(face, frame.open, frame.round, frame.blink || 0);
+        gl.uniform3f(expression, frame.warm || 0, frame.thoughtful || 0, frame.concerned || 0);
         gl.drawElements(gl.TRIANGLES, geometry.indices.length, gl.UNSIGNED_SHORT, 0);
         canvas.dataset.turn = frame.yaw.toFixed(1);
         canvas.dataset.open = frame.open.toFixed(2);

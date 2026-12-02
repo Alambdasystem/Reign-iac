@@ -253,20 +253,12 @@ async def simulated_team_speech_ui(browser, storage_state, origin, evidence):
     try:
         await page.goto(origin + '/team')
         await expect(page.locator('#reignAvatar')).to_have_attribute('data-ready', 'true')
-        # Wait through the canvas opacity transition after the mask geometry
-        # initializes. The original poster and the idle eye overlay must coexist.
-        await page.wait_for_function("""() => {
-            const canvas = document.querySelector('#reignAvatar');
-            const poster = canvas.parentElement.querySelector('.reign-poster');
-            const style = getComputedStyle(canvas);
-            const mask = style.webkitMaskImage || style.maskImage || '';
-            return canvas.dataset.maskReady === 'true'
-                && canvas.dataset.speaking === 'false'
-                && getComputedStyle(poster).backgroundImage.includes('idle-portrait.png')
-                && style.opacity === '1'
-                && canvas.dataset.composite === 'sharp-original-eyes-and-mouth'
-                && (mask.match(/radial-gradient/g) || []).length === 1;
-        }""", timeout=10000)
+        # The room uses the shipped mesh by default. The standalone
+        # compositor probe below still covers the 2D fallback pixel behavior.
+        rig = page.locator('[data-team-head-rig]')
+        await expect(page.locator('#reignAvatar')).to_have_attribute('data-renderer', 'mesh-3d', timeout=15000)
+        await expect(rig).to_be_visible()
+        await expect(rig).to_have_attribute('data-open', '0.00')
         result['localized_head_motion'] = await localized_head_motion(page)
         await expect(page.locator('#speakReply')).to_be_checked()
         assert await page.evaluate('__speechOutput.contexts.length') == 0
@@ -280,40 +272,26 @@ async def simulated_team_speech_ui(browser, storage_state, origin, evidence):
         # Release it only after real playback and mouth movement are observed.
         await page.wait_for_function("""() => __speechOutput.sources.length === 1 &&
             !__speechOutput.sources[0].ended &&
-            Number(document.querySelector('#reignAvatar').dataset.mouth) > .15""")
+            Number(document.querySelector('[data-team-head-rig]').dataset.open) > .15""")
         # Capture immediately in the short voiced interval. Screenshotting
         # after other browser assertions can race the 2.6s fixture audio.
         await page.locator('#callspaceFace').screenshot(
-            path=str(evidence / 'reign-mouth-overlay-fullscreen.png'))
+            path=str(evidence / 'reign-3d-speaking-fullscreen.png'))
         await asyncio.wait_for(later_audio_requested.wait(), 2)
         assert await page.evaluate('!__speechOutput.sources[0].ended')
         later_audio_ready.set()
-        # Browser-rendered speech must mask the neural image to the mouth only.
-        assert await page.locator('#reignAvatar').evaluate("""canvas => {
+        assert await rig.evaluate("""canvas => {
             const style = getComputedStyle(canvas);
-            const mask = style.webkitMaskImage || style.maskImage || '';
-            return canvas.dataset.speaking === 'true'
-                && canvas.dataset.composite === 'sharp-original-eyes-and-mouth'
-                && style.opacity === '1'
-                && canvas.dataset.maskReady === 'true'
-                && (mask.match(/radial-gradient/g) || []).length === 2
-                && mask.includes('px');
-        }"""), 'Speech may not replace the entire clear face with a 256px frame'
-
-        # The full-size face was already mounted before the spoken segment.
-        await page.wait_for_function("""() => {
-            const canvas = document.querySelector('#reignAvatar');
             const box = canvas.getBoundingClientRect();
-            const expected = box.height / 2 + .11 * Math.max(box.width, box.height);
-            const actual = parseFloat(canvas.style.getPropertyValue('--reign-mouth-center-y'));
-            return canvas.dataset.maskReady === 'true'
-                && Math.abs(actual - expected) < 1;
-        }"""), 'Mouth mask did not track object-fit cover cropping'
+            return canvas.width >= 640 && canvas.dataset.state === 'ready'
+                && style.opacity === '1' && box.width > 0 && box.height > 0;
+        }"""), 'Call mode must keep the real 3D portrait visible'
         await page.evaluate("document.getElementById('callspaceModeChat').click()")
 
         await page.wait_for_function("""() => __speechOutput.sources.length === 2 &&
             __speechOutput.sources.every(source => source.ended) &&
-            document.querySelector('#reignAvatar').dataset.speaking === 'false'""")
+            document.querySelector('#reignAvatar').dataset.speaking === 'false' &&
+            document.querySelector('[data-team-head-rig]').dataset.open === '0.00'""")
         assert len(posts) == 1 and posts[0]['speak'] is True
         assert len(audio_requests) == 2
         observed = await page.evaluate("""() => ({frames: __speechOutput.frames,
@@ -395,6 +373,11 @@ async def simulated_team_speech_ui(browser, storage_state, origin, evidence):
         await expect(page.locator('#messageInput')).to_be_enabled()
         await expect(page.locator('#speakReply')).not_to_be_checked()
         await page.screenshot(path=str(evidence / 'workspace-speech-playback-check.png'), full_page=True)
+        # A runtime graphics failure falls back in the same room.
+        await rig.evaluate("canvas => canvas.dispatchEvent(new Event('webglcontextlost'))")
+        await expect(page.locator('#reignAvatar')).to_have_attribute('data-renderer', 'portrait')
+        await expect(rig).to_have_count(0)
+        await expect(page.locator('#reignAvatar')).to_have_attribute('data-ready', 'true')
         assert not errors, errors
         result.update(status='passed', timing=timing, sentence_gap_seconds=sentence_gap,
                       checks=['typed_ask_enables_output_with_one_gesture', 'voice_reply_default_and_explicit_opt_out',

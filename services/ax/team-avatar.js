@@ -58,7 +58,7 @@ export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
     return {active, level, expression: clip.expression, clockMs: position * 1000,
       cueMs: clip.start * 1000, expressionSource: clip.expressionSource, segment: clip.segment};
   }
-  const portrait = createReignAvatar({canvas,
+  const portrait = createReignAvatar({canvas, render3D: true,
     onStatus(value) {
       if (dead) return;
       ready = value.state === 'ready';
@@ -256,5 +256,6 @@ export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
     audioContext = null; ready = false;
   }
   return {play, stop, unlock, destroy, startLivePlayback, setLivePlayback, endLivePlayback,
+    acknowledgeSpeechEnd: () => portrait.acknowledgeSpeechEnd(),
     setListeningLevel: value => portrait.setListeningLevel?.(value)};
 }
