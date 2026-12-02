@@ -1,0 +1,327 @@
+"""Build the editable REIGN Lab head and export its skinned glTF asset.
+
+Run from the repo root:
+  blender -b -t 2 --python scripts/build_avatar_lab_head.py
+Append -- /absolute/path/REIGN-head.blend to save the editable scene as well.
+"""
+import math
+import sys
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+ASSETS = Path("services/ax/team-avatar-assets").resolve()
+HEAD_PIVOT = (0, -.315, 0)
+JAW_PIVOT = (0, -.055, .105)
+PROFILE = (
+    (.008,.50,.54,.015), (.025,.39,.65,.08), (.065,.30,.73,.14),
+    (.13,.249,.759,.19), (.22,.221,.785,.208), (.34,.190,.806,.216),
+    (.49,.174,.815,.205), (.64,.174,.817,.192), (.76,.180,.817,.173),
+    (.82,.191,.810,.138), (.87,.224,.789,.106), (.89,.286,.742,.075),
+    (.906,.34,.66,.04), (.926,.405,.602,.01), (.939,.45,.55,.001),
+)
+MOUTH_Y = .615
+MOUTH_LEFT, MOUTH_RIGHT = .427, .591
+
+
+def blender_point(point):
+    x, y, z = point
+    return x, -z, y
+
+
+def bump(x, y, cx, cy, rx, ry):
+    return math.exp(-(((x-cx)/rx)**2 + ((y-cy)/ry)**2))
+
+
+def ring(y):
+    for a, b in zip(PROFILE, PROFILE[1:]):
+        if y <= b[0] + 1e-8:
+            t = (y-a[0])/(b[0]-a[0])
+            return tuple(a[i] + t*(b[i]-a[i]) for i in (1,2,3))
+    raise ValueError(y)
+
+
+def jaw_weight(u, y, front):
+    return min(1, 1.6 * bump(u,y,.509,.665,.135,.12) * front) if y >= MOUTH_Y else 0
+
+
+class Geometry:
+    def __init__(self):
+        self.points, self.uvs, self.weights, self.polygons, self.materials = [], [], [], [], []
+        self.rounded, self.blink, self.surface_uv = [], [], []
+
+    def vertex(self, point, uv, head, jaw, rounding=(0,0,0), blink=(0,0,0), surface_u=.5):
+        index = len(self.points)
+        self.points.append(blender_point(point))
+        self.uvs.append((uv[0], 1-uv[1]))
+        self.surface_uv.append((surface_u,1-uv[1]))
+        self.weights.append((1-head, head*(1-jaw), head*jaw))
+        self.rounded.append(blender_point(rounding))
+        self.blink.append(blender_point(blink))
+        return index
+
+    def face(self, ids, material=0):
+        self.polygons.append(ids)
+        self.materials.append(material)
+
+
+def make_geometry():
+    geo = Geometry()
+    # Include the contact line explicitly. Only the lower lip is duplicated
+    # along it. The two halves weld back into the skin at both corners.
+    columns = 96
+    rows = sorted({*[(PROFILE[0][0] + (PROFILE[-1][0]-PROFILE[0][0])*i/96)
+                     for i in range(97)], MOUTH_Y})
+    seam = rows.index(MOUTH_Y)
+    lower_lip = {}
+    for row, y in enumerate(rows):
+        left, right, depth = ring(y)
+        for col in range(columns):
+            angle = 2*math.pi*col/columns
+            front = max(0,math.cos(angle))
+            u = (left+right)/2 + (right-left)/2*math.sin(angle)
+            # Give the head enough front-to-back volume that a modest yaw
+            # reveals the cheek and jaw silhouette instead of collapsing to
+            # a thin photographic card. Keep facial landmarks UV-locked.
+            z = 1.27 * (depth*math.cos(angle) + front*(
+                .078*bump(u,y,.503,.48,.063,.114)
+                + .038*(bump(u,y,.365,.523,.095,.085)+bump(u,y,.640,.523,.095,.085))
+                + .026*bump(u,y,.506,.718,.103,.079)
+                - .027*(bump(u,y,.403,.40,.058,.048)+bump(u,y,.604,.40,.058,.048))
+                - .015*(bump(u,y,.355,.650,.061,.068)+bump(u,y,.658,.650,.061,.068))
+            ))
+            anchor = max(0,min(1,(y-.77)/.165))
+            # Smoothly anchor the center of the neck over the original
+            # collar while retaining head weights on the surrounding hair.
+            moving = 1 - anchor*anchor*(3-2*anchor)*bump(u,y,.51,.925,.145,.16)
+            lip = bump(u,y,.51,MOUTH_Y,.095,.048)*front
+            eyelid = (bump(u,y,.400,.402,.053,.032)+bump(u,y,.604,.402,.053,.032))*front
+            rounded = (-.23*(u-.51)*lip, 0, .024*lip)
+            blink = (0, (y-.402)*.72*eyelid, 0)
+            weight = 0 if row == seam else jaw_weight(u,y,front)
+            geo.vertex((u-.5,.5-y,z),(u,y),moving,weight,rounded,blink,(.5+col/columns)%1)
+    for col in range(columns):
+        index = seam*columns + col
+        u = geo.uvs[index][0]
+        if min(col, columns-col) < columns/8 and MOUTH_LEFT < u < MOUTH_RIGHT:
+            x, neg_z, y = geo.points[index]
+            rounded = geo.rounded[index]
+            along = (u-MOUTH_LEFT)/(MOUTH_RIGHT-MOUTH_LEFT)
+            lip_weight = math.sin(math.pi*along)**.75
+            lower_lip[col] = geo.vertex((x,y-.00012*lip_weight,-neg_z),(u,MOUTH_Y),
+                1, lip_weight, (rounded[0],rounded[2],-rounded[1]), surface_u=geo.surface_uv[index][0])
+    for row in range(len(rows)-1):
+        for col in range(columns):
+            following = (col+1) % columns
+            a, b = row*columns+col, row*columns+following
+            if row == seam:
+                a, b = lower_lip.get(col,a), lower_lip.get(following,b)
+            geo.face((a,b,(row+1)*columns+following,(row+1)*columns+col))
+    # Curved mouth pocket recessed from the continuous lip contact line.
+    # The opening comes from moving the lower lip with the jaw.
+    for i in range(21):
+        x = -.080 + i*.008
+        arc = math.sin(math.pi*i/20)**.7
+        front = .12 + .035*arc
+        first = geo.vertex((x+.009,-.110+.002*arc,front),(.5,.615),1,0)
+        geo.vertex((x+.009,-.142-.018*arc,front-.010),(.5,.615),1,.68)
+        if i:
+            geo.face((first-2,first,first+1,first-1),1)
+    # Rounded crowns on a recessed dental arch. The central incisors are
+    # wider, and the outer teeth sit deeper so the lips occlude them sooner.
+    for side in (-1,1):
+        for center, width, length in [(.0067,.0064,.0049),(.0184,.0053,.0042),(.0286,.0044,.0039)]:
+            first = len(geo.points)
+            for band in range(7):
+                latitude = math.pi*band/6
+                height = math.cos(latitude)
+                for step in range(12):
+                    angle = 2*math.pi*step/12
+                    radius = math.sin(latitude)**.55
+                    x = side*center + width*radius*math.sin(angle)
+                    z = .153 - 4.5*x*x + .0048*radius*math.cos(angle)
+                    y = -.123 + length*height + .035*abs(x)
+                    geo.vertex((.009+x,y,z),(.5,.615),1,0)
+                    if band < 6:
+                        a = first+band*12+step
+                        b = first+band*12+(step+1)%12
+                        geo.face((a,b,b+12,a+12),2)
+    # Give the mouth two readable depths. Both the tongue and lower lip
+    # follow the jaw; the tongue sits in front of the recessed pocket.
+    for row in range(7):
+        v = row/6
+        for col in range(15):
+            u = col/7-1
+            width = .049*(.70+.30*math.sin(math.pi*v))
+            x = .009+u*width
+            y = -.147 - .023*v + .010*(1-u*u)
+            z = .169 - .013*u*u - .022*v
+            index = geo.vertex((x,y,z),(col/14,.62+v*.08),1,.86)
+            if row and col:
+                geo.face((index-16,index-15,index,index-1),3)
+    return geo
+
+
+def bake_surface():
+    """Project color once in rest space. Side images only supply peripheral hair."""
+    size = 1024
+    values = (np.arange(size, dtype=np.float32) + .5) / size
+    angle = (values - .5) * (2 * np.pi)
+    height = values[:, None]
+    rows = np.array(PROFILE)
+    left, right, depth = [np.interp(values, rows[:,0], rows[:,i])[:,None]
+                          for i in (1,2,3)]
+    x = (left+right)/2 + (right-left)/2*np.sin(angle)
+    forward = np.cos(angle)
+
+    def pixels(path):
+        image = bpy.data.images.load(str(path))
+        width, height = image.size
+        raw = np.empty(width*height*4, dtype=np.float32)
+        image.pixels.foreach_get(raw)
+        return raw.reshape(height,width,4)[::-1]
+
+    def sample(photo, u, v):
+        py = np.clip(v,0,1)*(photo.shape[0]-1)
+        px = np.clip(u,0,1)*(photo.shape[1]-1)
+        iy, ix = py.astype(int), px.astype(int)
+        fy, fx = (py-iy)[...,None], (px-ix)[...,None]
+        iy2 = np.minimum(iy+1, photo.shape[0]-1)
+        ix2 = np.minimum(ix+1, photo.shape[1]-1)
+        upper = photo[iy,ix]*(1-fx) + photo[iy,ix2]*fx
+        lower = photo[iy2,ix]*(1-fx) + photo[iy2,ix2]*fx
+        return upper*(1-fy) + lower*fy
+
+    def smooth(low, high, x):
+        weight = np.clip((x-low)/(high-low),0,1)
+        return weight*weight*(3-2*weight)
+
+    front = pixels(ASSETS/"idle-portrait.png")
+    side = pixels(ASSETS/"rig-side-references.webp")
+    original = sample(front,x,height)
+    direction = np.sign(np.sin(angle))
+    assumed_yaw = .55 * direction
+    projected = .5 + (x-.5)*np.cos(assumed_yaw) + depth*forward*np.sin(assumed_yaw)
+    side_u = (.5*(direction+1) + np.clip(.5 + (projected-.5)*1.14+direction*.023,.025,.975))/2
+    side_sample = sample(side,side_u,height)
+    temple = smooth(.17,.40,height)
+    fallback_x = np.where(direction < 0,.321-.051*temple,.685+.048*temple)
+    strand_u = fallback_x + direction*(.019*(1-forward)+.012*np.sin(angle*2))
+    strand = sample(front,strand_u,np.clip(height,.145,.81))
+    # The edge of the photograph also contains exposed ear and skin. Use
+    # only dark strands from this patch, filling the rest from the interior.
+    inner_u = np.where(direction < 0,.245,.757) + .016*np.sin(angle)
+    inner = sample(front,inner_u,np.clip(height,.223,.80))
+    strand_weight = 1-smooth(.29,.43,np.max(strand[:,:,:3],axis=-1))
+    fallback_hair = inner*(1-strand_weight[...,None]) + strand*strand_weight[...,None]
+    gray = np.linalg.norm(side_sample[:,:,:3]-[.72,.69,.66],axis=-1)
+    # Avoid transferring any eyes, lips, or background from the generated
+    # views. A fixed rest-space band supplies texture behind the temples.
+    dark = (1-smooth(.25,.46,np.max(side_sample[:,:,:3],axis=-1))) * smooth(.07,.17,gray)
+    hair = fallback_hair*(1-dark[...,None]) + side_sample*dark[...,None]
+    side_mask = 1-smooth(.06,.48,forward)
+    # Preserve cheek landmarks including the eyes and nose in one texture.
+    face = (1-smooth(.18,.26,np.abs(x-.5))) * smooth(.19,.29,height) * (1-smooth(.71,.85,height))
+    weight = side_mask*(1-face*np.maximum(0.,forward))
+    color = original*(1-weight[...,None]) + hair*weight[...,None]
+
+    # Use one continuous photograph patch across the crown and the back of
+    # the skull. It wraps periodically with the mesh UVs, and stays inside
+    # the photographed hair instead of stretching the studio backdrop.
+    crown_u = .508 + np.sin(angle)*(.097 + .019*(1-forward))
+    crown_v = .070 + .39*np.clip(height,0,.18) + .021*(1-forward)
+    wrap = sample(front,crown_u,crown_v)
+    # Retain the real part and hairline where the frontal image has coverage.
+    present = 1-smooth(.28,.55,np.max(original[:,:,:3],axis=-1))
+    frontal_hair = smooth(.22,.78,forward) * present
+    crown = wrap*(1-frontal_hair[...,None]) + original*frontal_hair[...,None]
+    crown_weight = 1-smooth(.13,.26,height)
+    color = color*(1-crown_weight[...,None]) + crown*crown_weight[...,None]
+
+    # Mark captured background outside the face in UV space so the hairline
+    # rides with the mesh. This mask never depends on the live yaw.
+    gray_front = np.linalg.norm(original[:,:,:3]-[.72,.69,.66],axis=-1)
+    background = (1-smooth(.045,.16,gray_front)) * smooth(.45,.61,original[:,:,0])
+    edge = np.maximum(1-smooth(.077,.15,height),smooth(.208,.29,np.abs(x-.5)))
+    color[:,:,3] = 1 - background*edge*smooth(.48,.84,forward)
+    image = bpy.data.images.new("REIGN baked albedo",size,size,alpha=True)
+    image.pixels.foreach_set(np.ascontiguousarray(color[::-1],dtype=np.float32).ravel())
+    image.pack()
+    return image
+
+
+def make_scene():
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+    geo = make_geometry()
+    mesh = bpy.data.meshes.new("REIGN head surface")
+    mesh.from_pydata(geo.points, [], geo.polygons)
+    mesh.update()
+    head = bpy.data.objects.new("REIGN head",mesh)
+    bpy.context.collection.objects.link(head)
+
+    portrait = bpy.data.materials.new("Portrait")
+    portrait.use_nodes = True
+    texture = portrait.node_tree.nodes.new("ShaderNodeTexImage")
+    texture.image = bake_surface()
+    portrait.node_tree.links.new(texture.outputs["Color"],
+        portrait.node_tree.nodes.get("Principled BSDF").inputs["Base Color"])
+    portrait.node_tree.links.new(texture.outputs["Alpha"],
+        portrait.node_tree.nodes.get("Principled BSDF").inputs["Alpha"])
+    mesh.materials.append(portrait)
+    for name, color in [("Mouth interior",(.078,.014,.019,1)),("Upper teeth",(.53,.45,.37,1)),("Tongue",(.31,.105,.116,1))]:
+        material = bpy.data.materials.new(name)
+        material.diffuse_color = color
+        mesh.materials.append(material)
+    uv = mesh.uv_layers.new(name="Skin texture")
+    source_uv = mesh.uv_layers.new(name="Portrait coordinates")
+    for polygon, material in zip(mesh.polygons,geo.materials):
+        polygon.material_index = material
+        polygon.use_smooth = True
+        corners = [geo.surface_uv[i][0] for i in polygon.vertices]
+        wraps = max(corners)-min(corners) > .5
+        for li in polygon.loop_indices:
+            i = mesh.loops[li].vertex_index
+            u,v = geo.surface_uv[i]
+            uv.data[li].uv = u+int(wraps and u<.5),v
+            source_uv.data[li].uv = geo.uvs[i]
+    mesh.uv_layers.active_index = 0
+    head.shape_key_add(name="Neutral")
+    for name, deltas in [("LipRound",geo.rounded),("Blink",geo.blink)]:
+        key = head.shape_key_add(name=name)
+        for target, base, delta in zip(key.data,geo.points,deltas):
+            target.co = tuple(a+b for a,b in zip(base,delta))
+
+    bones = bpy.data.armatures.new("REIGN joints")
+    armature = bpy.data.objects.new("REIGN armature",bones)
+    bpy.context.collection.objects.link(armature)
+    bpy.context.view_layer.objects.active = armature
+    armature.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    parent = None
+    for name, pivot, length in [("Base",(0,-.5,0),.18),("Head",HEAD_PIVOT,.30),("Jaw",JAW_PIVOT,.10)]:
+        joint = bones.edit_bones.new(name)
+        joint.head = blender_point(pivot)
+        joint.tail = blender_point((pivot[0],pivot[1]+length,pivot[2]))
+        joint.parent = parent
+        parent = joint
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for joint, name in enumerate(("Base","Head","Jaw")):
+        group = head.vertex_groups.new(name=name)
+        for index, weight in enumerate(geo.weights):
+            if weight[joint] > 1e-6:
+                group.add([index],weight[joint],"REPLACE")
+    modifier = head.modifiers.new("Expression rig","ARMATURE")
+    modifier.object = armature
+    head.parent = armature
+    head.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=str(ASSETS/"reign-lab-head.glb"),export_format="GLB",
+        use_selection=True,export_animations=False,export_materials="EXPORT",export_normals=False,
+        export_morph_normal=False,export_morph_tangent=False)
+    if "--" in sys.argv and len(sys.argv) > sys.argv.index("--")+1:
+        bpy.ops.wm.save_as_mainfile(filepath=sys.argv[sys.argv.index("--")+1])
+
+
+if __name__ == "__main__":
+    make_scene()

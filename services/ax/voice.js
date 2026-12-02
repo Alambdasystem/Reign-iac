@@ -52,6 +52,7 @@
     function playbackSnapshot() {
       const time = Number(audio.currentTime);
       return {
+        speakerBlocked: state.speakerBlocked,
         verified: verifiedPlayback(), muted: !!audio.muted, paused: !!audio.paused,
         mediaTime: Number.isFinite(time) ? Math.max(0, Math.min(86400, time)) : 0,
         advancing: lastMediaAdvance > 0 && now() - lastMediaAdvance < 350,
@@ -508,7 +509,10 @@
         update({phase:'listening',audioPlaying:false,
           status: activeTurn ? 'The current task is still running. New requests queue; Stop / new chat requests cancellation. Already sent actions may complete.' : listeningStatus()});
       }
-      if (value.type === 'input_audio_buffer.speech_stopped') update({phase:'thinking',status:'Understanding your request…'});
+      if (value.type === 'input_audio_buffer.speech_stopped') {
+        update({phase:'thinking',status:'Understanding your request…'});
+        if (!state.muted) deps.onUserSpeechEnd?.();
+      }
       if (value.type === 'conversation.item.input_audio_transcription.completed') {
         deps.onCaption?.({role:'user',text:String(value.transcript || '').slice(0,8000),final:true});
       }

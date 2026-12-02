@@ -4,6 +4,108 @@ import { createReignAvatar } from '/assets/reign-avatar.js';
 import { createPortraitPreferences, portraitAccountKey, portraitCrop, preparePortrait } from '/assets/portrait-preference.js';
 
 const $ = (id) => document.getElementById(id);
+const speechPanel = $('speechDemoPanel'), speechAudio = $('speechDemoAudio');
+const speechTurn = $('speechRigTurn');
+let speechRig = null, speechRigAbort, paintSpeechRig = null;
+let speechAvatar = null, speechDemoEpoch = 0, speechWaiting = false;
+
+function stopSpeechDemo() {
+  speechDemoEpoch++;
+  speechRigAbort?.abort();
+  speechRig?.destroy();
+  speechRig = null;
+  paintSpeechRig = null;
+  $('speechRigFigure').hidden = true;
+  $('speechRigControls').hidden = true;
+  $('speechRigStatus').textContent = '';
+  speechTurn.value = '0';
+  $('speechRigAngle').textContent = '0°';
+  if (speechAudio.src) {
+    speechAudio.pause();
+    speechAudio.removeAttribute('src');
+    speechAudio.load();
+  }
+  speechAvatar?.destroy();
+  speechAvatar = null;
+  speechWaiting = false;
+}
+speechPanel.addEventListener('toggle', async () => {
+  if (!speechPanel.open || closed || !sessionVerified || loggingOut) {
+    stopSpeechDemo();
+    return;
+  }
+  if (speechAvatar) return;
+  const epoch = ++speechDemoEpoch;
+  $('speechDemoStatus').textContent = 'Loading the comparison…';
+  try {
+    const {demoPlayback} = await import('/assets/avatar-speech-demo.mjs');
+    if (epoch !== speechDemoEpoch || closed || !speechPanel.open) return;
+    const readPlayback = () => demoPlayback(
+        speechAudio.currentTime * 1000,
+        !speechAudio.paused && !speechAudio.ended && !speechAudio.seeking &&
+          !speechWaiting && speechAudio.readyState >= 2,
+        $('speechDemoMode').value
+    );
+    speechAvatar = createReignAvatar({
+      canvas: $('speechDemoCanvas'),
+      getPlaybackState: () => {
+        const playback = readPlayback();
+        paintSpeechRig?.(playback);
+        return playback;
+      },
+    });
+    const ready = await speechAvatar.ready;
+    if (epoch !== speechDemoEpoch) return;
+    if (!ready) throw Error('Portrait failed to load.');
+    speechAudio.src = '/assets/reign-speech-demo.wav';
+    $('speechDemoStatus').textContent = '';
+    void loadSpeechRig(readPlayback);
+  } catch {
+    if (epoch === speechDemoEpoch) $('speechDemoStatus').textContent = 'The comparison could not load. Close and reopen it to retry.';
+  }
+});
+async function loadSpeechRig(readPlayback) {
+  const canvas = $('speechRigCanvas');
+  const abort = new AbortController();
+  speechRigAbort = abort;
+  const unavailable = () => {
+    if (abort.signal.aborted) return;
+    paintSpeechRig = null;
+    $('speechRigFigure').hidden = true;
+    $('speechRigControls').hidden = true;
+    $('speechRigStatus').textContent = 'The 3D preview is unavailable. You can still compare motion on the 2D portrait.';
+  };
+  try {
+    const {createHeadRig, rigPose} = await import('/assets/avatar-head-rig.mjs');
+    if (abort.signal.aborted) return;
+    const rig = await createHeadRig(canvas, abort.signal, unavailable);
+    if (abort.signal.aborted || !rig) { rig?.destroy(); return; }
+    speechRig = rig;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    paintSpeechRig = (playback = readPlayback()) =>
+      speechRig.paint({...rigPose(playback, Number(speechTurn.value), reducedMotion.matches),
+        blink: Number($('speechDemoCanvas').dataset.blink) || 0});
+    $('speechRigFigure').hidden = false;
+    $('speechRigControls').hidden = false;
+    paintSpeechRig();
+  } catch {
+    unavailable();
+  }
+}
+speechTurn.addEventListener('input', () => {
+  $('speechRigAngle').textContent = `${speechTurn.value}°`;
+  paintSpeechRig?.();
+});
+for (const event of ['pause', 'ended', 'seeking', 'waiting', 'error']) {
+  speechAudio.addEventListener(event, () => {
+    speechWaiting = event === 'waiting';
+    speechAvatar?.stop();
+    paintSpeechRig?.({active: false});
+  });
+}
+speechAudio.addEventListener('playing', () => { speechWaiting = false; });
+$('speechDemoNod').addEventListener('click', () => speechAvatar?.acknowledgeSpeechEnd());
+
 const controls = ['yaw', 'pitch', 'roll', 'mouth', 'blink', 'smile'];
 const sourceCanvas = $('sourceCanvas');
 const outputCanvas = $('outputCanvas');
@@ -524,7 +626,7 @@ function releasePortrait() {
   ready = false; engineInitialized = false; pendingEncode = false; pendingRender = false;
   stopMotion(); clearTimeout(renderTimer);
   resetPresentation(); compositor.dispose();
-  destroyDefaultAvatar(); preferences.close();
+  stopSpeechDemo(); destroyDefaultAvatar(); preferences.close();
   const activeEngine = engine;
   engine = undefined; encodePromise = undefined; renderPromise = undefined;
   activeEngine?.dispose({immediate: true}).catch(() => {});
@@ -589,6 +691,7 @@ function checkSession() {
       const key = portraitAccountKey(profile);
       if (accountKey && key !== accountKey) { releasePortrait(); window.location.reload(); return; }
       sessionVerified = true;
+      speechPanel.hidden = false;
       $('accountName').textContent = profile.display_name || profile.username;
       $('accountName').hidden = false;
       $('workspaceLink').hidden = profile.role === 'avatar';
