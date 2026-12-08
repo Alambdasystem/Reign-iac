@@ -61,3 +61,11 @@ curl -sS "$REIGN_AX_URL/api/voiceover/render" \
 ```
 
 A calling tool should decode `audio_base64`, retain the returned transcript for captions, and keep the AI voice disclosure visible to viewers. Provider credentials, script text, and audio are never written to REIGN logs or persistent storage by this API.
+
+
+## Shareable Swagger contract
+
+- Swagger UI: `GET /api/voiceover/docs`
+- OpenAPI JSON: `GET /api/voiceover/openapi.json`
+
+The documentation routes are public so they can be shared. The voiceover operations themselves still require an `Authorization: Bearer <voiceover-key>` header. The OpenAPI document contains only the external voiceover contract, not REIGN's internal routes.
