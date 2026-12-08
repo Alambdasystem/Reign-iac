@@ -737,7 +737,7 @@ async def external_voiceover_render(request: Request):
                                  "Voiceover request exceeds the service size limit.")
         body.extend(chunk)
     try:
-        data = VoiceoverRequest.model_validate_json(body)
+        data = VoiceoverRequest.model_validate_json(bytes(body))
     except (ValidationError, ValueError, UnicodeError):
         raise VoiceoverError(422, "voiceover_invalid_text",
                              "Provide valid JSON with text, mode, voice, and style.") from None
