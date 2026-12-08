@@ -5,9 +5,8 @@
 REIGN exposes a separate scoped API for other tools to synthesize a supplied script
 with the same Realtime provider configuration held in Core. It has preview and
 full voiceover modes, selectable voices and delivery styles, and returns WAV
-audio with the provider transcript. It has no chat, browser, or agent tools. AX
-requires a dedicated voiceover-only bearer key; it does not accept the owner
-session or Core credential. See [the external API contract](VOICEOVER_API.md).
+audio with the provider transcript. It has no chat, browser, or agent tools. The public endpoints require no API key. Render requests are rate-limited by
+client IP. They do not accept the owner session or Core credential. See [the external API contract](VOICEOVER_API.md).
 
 
 ## Private workspace flow
