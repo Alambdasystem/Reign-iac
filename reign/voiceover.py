@@ -20,6 +20,16 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from fastapi import HTTPException
 from websockets.asyncio.client import connect
 
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+
+class VoiceoverRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=3000)
+    mode: Literal["preview", "voiceover"] = "voiceover"
+    voice: Literal["marin", "cedar", "coral", "ash", "verse", "sage"] = "marin"
+    style: Literal["natural", "documentary", "technical", "energetic"] = "natural"
+
 VOICE_CHOICES = ("marin", "cedar", "coral", "ash", "verse", "sage")
 STYLES = {
     "natural": "Read the provided script exactly as written. Sound clear, warm, and conversational, with natural pacing.",
