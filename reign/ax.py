@@ -26,7 +26,6 @@ from reign.config import checked_url
 from reign.session_errors import BROWSER_OCCUPIED_CODE, BrowserOccupied, browser_occupied_response
 from reign.voice import VOICE_ERRORS, VoiceError, read_offer, voice_error_response
 from reign.voiceover import (VoiceoverError, VoiceoverRequest, VoiceoverLimiter,
-                              authorize_token as authorize_voiceover_token,
                               capabilities as voiceover_api_capabilities,
                               voiceover_error_response)
 
@@ -721,14 +720,13 @@ async def voice_status(request: Request):
 
 @app.get("/api/voiceover/capabilities")
 async def external_voiceover_capabilities(request: Request):
-    authorize_voiceover_token(request.headers.get("authorization", ""))
     return JSONResponse(voiceover_api_capabilities(), headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/voiceover/render")
 async def external_voiceover_render(request: Request):
-    key_id = authorize_voiceover_token(request.headers.get("authorization", ""))
-    await VOICEOVER_LIMITER.acquire(key_id)
+    client_id = request.client.host if request.client else "unknown"
+    await VOICEOVER_LIMITER.acquire(client_id)
     length = request.headers.get("content-length")
     if length:
         try:
@@ -796,10 +794,10 @@ VOICEOVER_OPENAPI = {
         "title": "REIGN Voiceover API",
         "version": "1.0.0",
         "description": (
-            "Generate spoken audio from a supplied script. This scoped API does not "
-            "provide chat, browser, workspace, or other REIGN tools. Both operations "
-            "require an Authorization: Bearer token with voiceover scope. The "
-            "capabilities document is available here without a token."
+            "Generate spoken audio from a supplied script. This public API does not "
+            "provide chat, browser, workspace, or other REIGN tools. No API key is "
+            "required. Render requests are limited to eight per minute per client IP "
+            "in each service process."
         ),
     },
     "servers": [{"url": "/"}],
@@ -808,14 +806,11 @@ VOICEOVER_OPENAPI = {
             "get": {
                 "summary": "List voiceover capabilities",
                 "operationId": "getVoiceoverCapabilities",
-                "security": [{"VoiceoverBearer": []}],
                 "responses": {
                     "200": {
                         "description": "Available modes, voices, styles, model, and limits.",
                         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Capabilities"}}},
                     },
-                    "401": {"description": "A valid voiceover bearer token is required."},
-                    "503": {"description": "The voiceover service is not configured."},
                 },
             }
         },
@@ -823,7 +818,6 @@ VOICEOVER_OPENAPI = {
             "post": {
                 "summary": "Render a scripted voiceover",
                 "operationId": "renderVoiceover",
-                "security": [{"VoiceoverBearer": []}],
                 "requestBody": {
                     "required": True,
                     "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VoiceoverRequest"}}},
@@ -834,7 +828,6 @@ VOICEOVER_OPENAPI = {
                         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VoiceoverResult"}}},
                     },
                     "400": {"description": "Invalid request body."},
-                    "401": {"description": "A valid voiceover bearer token is required."},
                     "413": {"description": "Request or generated audio exceeds the size limit."},
                     "422": {"description": "Invalid script or unsupported mode, voice, or style."},
                     "429": {"description": "Voiceover request rate limit exceeded."},
@@ -846,9 +839,6 @@ VOICEOVER_OPENAPI = {
         },
     },
     "components": {
-        "securitySchemes": {
-            "VoiceoverBearer": {"type": "http", "scheme": "bearer", "bearerFormat": "opaque API key"}
-        },
         "schemas": {
             "VoiceoverRequest": {
                 "type": "object",
