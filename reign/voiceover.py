@@ -9,7 +9,6 @@ import hmac
 import json
 import os
 import re
-import struct
 import time
 import unicodedata
 import wave
