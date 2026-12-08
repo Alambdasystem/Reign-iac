@@ -115,7 +115,7 @@ def _normalize(text):
 def _wav(pcm):
     if not pcm or len(pcm) % 2:
         raise VoiceoverError(502, "voiceover_invalid_audio", "Voice service returned invalid audio.")
-    samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
+    samples = memoryview(pcm).cast("h")
     if not samples or max(samples) - min(samples) < 20:
         raise VoiceoverError(502, "voiceover_silent_audio", "Voice service returned silent audio.")
     output = BytesIO()
@@ -226,7 +226,7 @@ async def render(settings, *, text, mode, voice, style):
         raise VoiceoverError(502, "voiceover_transcript_mismatch",
                              "Spoken transcript did not match the supplied script; no audio was returned.")
     audio = _wav(bytes(pcm))
-    return {"mode": mode, "voice": voice, "style": style, "model": MODEL,
+    return {"mode": mode, "voice": voice, "style": style, "model": MODEL, "ai_generated": True,
             "format": "wav", "sample_rate": 24000, "channels": 1,
             "duration_seconds": round(len(pcm) / 48000, 2),
             "transcript": spoken,
