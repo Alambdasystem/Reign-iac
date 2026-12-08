@@ -5,9 +5,7 @@ The public AX credential is voiceover-only. Provider credentials remain in Core.
 import asyncio
 import base64
 import hashlib
-import hmac
 import json
-import os
 import re
 import time
 import unicodedata
@@ -53,52 +51,25 @@ async def voiceover_error_response(request, error):
                         status_code=error.status_code,
                         headers={"Cache-Control": "no-store"})
 
-def _key_hashes():
-    raw = os.environ.get("REIGN_VOICEOVER_API_KEYS_JSON", "")
-    try:
-        data = json.loads(raw)
-    except (TypeError, ValueError):
-        data = None
-    if not isinstance(data, dict) or not data:
-        raise VoiceoverError(503, "voiceover_not_configured",
-                             "The voiceover service is not configured.")
-    hashes = []
-    for digest, label in data.items():
-        if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
-                or not isinstance(label, str) or label != "voiceover"):
-            raise VoiceoverError(503, "voiceover_invalid_configuration",
-                                 "The voiceover service configuration needs attention.")
-        hashes.append(digest)
-    return hashes
-
-def authorize_token(authorization):
-    token = authorization.removeprefix("Bearer ").strip() if isinstance(authorization, str) else ""
-    if len(token) < 32 or len(token) > 256:
-        raise VoiceoverError(401, "voiceover_unauthorized", "A valid voiceover API key is required.")
-    supplied = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    if not any(hmac.compare_digest(supplied, candidate) for candidate in _key_hashes()):
-        raise VoiceoverError(401, "voiceover_unauthorized", "A valid voiceover API key is required.")
-    return supplied
-
 class VoiceoverLimiter:
     def __init__(self):
         self.lock = asyncio.Lock()
-        self.by_key = defaultdict(deque)
+        self.by_client = defaultdict(deque)
 
-    async def acquire(self, key_id):
+    async def acquire(self, client_id):
         now = time.monotonic()
         async with self.lock:
-            bucket = self.by_key[key_id]
+            bucket = self.by_client[client_id]
             while bucket and now - bucket[0] >= WINDOW_SECONDS:
                 bucket.popleft()
             if len(bucket) >= REQUESTS_PER_MINUTE:
                 raise VoiceoverError(429, "voiceover_rate_limited",
                                      "Voiceover request limit reached. Try again in a minute.")
             bucket.append(now)
-            if len(self.by_key) > 128:
-                for stale in [key for key, values in self.by_key.items()
+            if len(self.by_client) > 128:
+                for stale in [key for key, values in self.by_client.items()
                               if not values or now - values[-1] >= WINDOW_SECONDS]:
-                    self.by_key.pop(stale, None)
+                    self.by_client.pop(stale, None)
 
 def capabilities():
     return {"service": "reign-voiceover", "provider": "reign_realtime",
