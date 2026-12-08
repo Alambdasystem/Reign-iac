@@ -16,6 +16,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import URLSafeTimedSerializer, BadData
+from pydantic import ValidationError
 from reign.mail_ax import MailConsent, install as install_mail_ax
 from reign import ax_auth, connection_catalog
 from reign import team_ax
@@ -38,7 +39,9 @@ ACCOUNT_ERRORS = {
     "account_use_conflict": (409, "The saved login cannot be used in the current browser or conversation state."),
     "grant_invalid": (403, "This saved login request expired or could not be verified. Start a new request."),
 }
-VOICEOVER_LIMITER = VoiceoverLimiter()\nVOICEOVER_CORE_ERRORS = {\n    "voiceover_invalid_options", "voiceover_invalid_text", "voiceover_timeout",\n    "voiceover_audio_too_large", "voiceover_invalid_audio", "voiceover_silent_audio",\n    "voiceover_incomplete", "voiceover_transcript_mismatch", "voiceover_provider_protocol",\n    "voiceover_provider_unavailable",\n}\nACCOUNT_BODY_LIMIT = 8192
+VOICEOVER_LIMITER = VoiceoverLimiter()
+VOICEOVER_BODY_LIMIT = 16 * 1024\nVOICEOVER_CORE_ERRORS = {\n    "voiceover_invalid_options", "voiceover_invalid_text", "voiceover_timeout",
+    "voiceover_invalid_configuration",\n    "voiceover_audio_too_large", "voiceover_invalid_audio", "voiceover_silent_audio",\n    "voiceover_incomplete", "voiceover_transcript_mismatch", "voiceover_provider_protocol",\n    "voiceover_provider_unavailable",\n}\nACCOUNT_BODY_LIMIT = 8192
 LOGIN_BODY_TIMEOUT = 10
 LOGOUT_CLEANUP_TIMEOUT = 2
 
@@ -715,9 +718,29 @@ async def external_voiceover_capabilities(request: Request):
 
 
 @app.post("/api/voiceover/render")
-async def external_voiceover_render(data: VoiceoverRequest, request: Request):
+async def external_voiceover_render(request: Request):
     key_id = authorize_voiceover_token(request.headers.get("authorization", ""))
     await VOICEOVER_LIMITER.acquire(key_id)
+    length = request.headers.get("content-length")
+    if length:
+        try:
+            if int(length) > VOICEOVER_BODY_LIMIT:
+                raise VoiceoverError(413, "voiceover_invalid_text",
+                                     "Voiceover request exceeds the service size limit.")
+        except ValueError:
+            raise VoiceoverError(400, "voiceover_invalid_text",
+                                 "Voiceover request body is invalid.") from None
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > VOICEOVER_BODY_LIMIT:
+            raise VoiceoverError(413, "voiceover_invalid_text",
+                                 "Voiceover request exceeds the service size limit.")
+        body.extend(chunk)
+    try:
+        data = VoiceoverRequest.model_validate_json(body)
+    except (ValidationError, ValueError, UnicodeError):
+        raise VoiceoverError(422, "voiceover_invalid_text",
+                             "Provide valid JSON with text, mode, voice, and style.") from None
     try:
         result = await app.state.http.post(
             core_origin() + "/api/voiceover/render",
