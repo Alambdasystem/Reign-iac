@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import URLSafeTimedSerializer, BadData
 from pydantic import ValidationError
@@ -785,6 +786,133 @@ async def external_voiceover_render(request: Request):
         raise VoiceoverError(502, "voiceover_core_unavailable",
                              "REIGN Core returned an invalid voiceover response.") from None
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+
+
+VOICEOVER_OPENAPI = {
+    "openapi": "3.1.0",
+    "info": {
+        "title": "REIGN Voiceover API",
+        "version": "1.0.0",
+        "description": (
+            "Generate spoken audio from a supplied script. This scoped API does not "
+            "provide chat, browser, workspace, or other REIGN tools. Both operations "
+            "require an Authorization: Bearer token with voiceover scope. The "
+            "capabilities document is available here without a token."
+        ),
+    },
+    "servers": [{"url": "/"}],
+    "paths": {
+        "/api/voiceover/capabilities": {
+            "get": {
+                "summary": "List voiceover capabilities",
+                "operationId": "getVoiceoverCapabilities",
+                "security": [{"VoiceoverBearer": []}],
+                "responses": {
+                    "200": {
+                        "description": "Available modes, voices, styles, model, and limits.",
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Capabilities"}}},
+                    },
+                    "401": {"description": "A valid voiceover bearer token is required."},
+                    "503": {"description": "The voiceover service is not configured."},
+                },
+            }
+        },
+        "/api/voiceover/render": {
+            "post": {
+                "summary": "Render a scripted voiceover",
+                "operationId": "renderVoiceover",
+                "security": [{"VoiceoverBearer": []}],
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VoiceoverRequest"}}},
+                },
+                "responses": {
+                    "200": {
+                        "description": "WAV audio and the verified spoken transcript.",
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VoiceoverResult"}}},
+                    },
+                    "400": {"description": "Invalid request body."},
+                    "401": {"description": "A valid voiceover bearer token is required."},
+                    "413": {"description": "Request or generated audio exceeds the size limit."},
+                    "422": {"description": "Invalid script or unsupported mode, voice, or style."},
+                    "429": {"description": "Voiceover request rate limit exceeded."},
+                    "502": {"description": "The provider returned invalid, silent, incomplete, or mismatched audio."},
+                    "503": {"description": "REIGN Core or the voice provider is unavailable."},
+                    "504": {"description": "Voiceover generation timed out."},
+                },
+            }
+        },
+    },
+    "components": {
+        "securitySchemes": {
+            "VoiceoverBearer": {"type": "http", "scheme": "bearer", "bearerFormat": "opaque API key"}
+        },
+        "schemas": {
+            "VoiceoverRequest": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["text"],
+                "properties": {
+                    "text": {"type": "string", "minLength": 1, "maxLength": 3000,
+                             "description": "Script to speak. Preview mode is limited to 600 characters."},
+                    "mode": {"type": "string", "enum": ["preview", "voiceover"], "default": "voiceover"},
+                    "voice": {"type": "string", "enum": ["marin", "cedar", "coral", "ash", "verse", "sage"], "default": "marin"},
+                    "style": {"type": "string", "enum": ["natural", "documentary", "technical", "energetic"], "default": "natural"},
+                },
+            },
+            "VoiceoverResult": {
+                "type": "object",
+                "required": ["mode", "voice", "style", "model", "ai_generated", "format",
+                             "sample_rate", "channels", "duration_seconds", "transcript", "sha256", "audio_base64"],
+                "properties": {
+                    "mode": {"type": "string", "enum": ["preview", "voiceover"]},
+                    "voice": {"type": "string"},
+                    "style": {"type": "string"},
+                    "model": {"type": "string"},
+                    "ai_generated": {"type": "boolean", "const": True},
+                    "format": {"type": "string", "const": "wav"},
+                    "sample_rate": {"type": "integer", "const": 24000},
+                    "channels": {"type": "integer", "const": 1},
+                    "duration_seconds": {"type": "number", "minimum": 0},
+                    "transcript": {"type": "string"},
+                    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                    "audio_base64": {"type": "string", "contentEncoding": "base64", "contentMediaType": "audio/wav"},
+                },
+            },
+            "Capabilities": {
+                "type": "object",
+                "required": ["service", "provider", "model", "modes", "voices", "styles", "formats",
+                             "max_characters", "ai_voice_disclosure_required"],
+                "properties": {
+                    "service": {"type": "string"},
+                    "provider": {"type": "string"},
+                    "model": {"type": "string"},
+                    "modes": {"type": "object", "additionalProperties": {"type": "integer"}},
+                    "voices": {"type": "array", "items": {"type": "string"}},
+                    "styles": {"type": "array", "items": {"type": "string"}},
+                    "formats": {"type": "array", "items": {"type": "string"}},
+                    "max_characters": {"type": "integer"},
+                    "ai_voice_disclosure_required": {"type": "boolean"},
+                },
+            },
+        },
+    },
+}
+
+@app.get("/api/voiceover/openapi.json", include_in_schema=False)
+async def external_voiceover_openapi():
+    return JSONResponse(VOICEOVER_OPENAPI, headers={"Cache-Control": "public, max-age=300"})
+
+
+@app.get("/api/voiceover/docs", include_in_schema=False)
+async def external_voiceover_swagger():
+    return get_swagger_ui_html(
+        openapi_url="/api/voiceover/openapi.json",
+        title="REIGN Voiceover API",
+        swagger_ui_parameters={"persistAuthorization": False, "displayRequestDuration": True},
+    )
 
 
 @app.post("/api/voice/offer")
