@@ -26,7 +26,7 @@ from reign.voice import VOICE_ERRORS, VoiceError, read_offer, voice_error_respon
 from reign.voiceover import (VoiceoverError, VoiceoverRequest, VoiceoverLimiter,
                               authorize_token as authorize_voiceover_token,
                               capabilities as voiceover_api_capabilities,
-                              voiceover_error_response, render as unused_voiceover_render)
+                              voiceover_error_response)
 
 ACCOUNT_ERRORS = {
     "vault_not_ready": (503, "Secure saved accounts are not ready for this workspace."),
@@ -209,6 +209,7 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_exception_handler(VoiceError, voice_error_response)
+app.add_exception_handler(VoiceoverError, voiceover_error_response)
 app.add_exception_handler(BrowserOccupied, browser_occupied_response)
 app.add_exception_handler(AccountError, account_error_response)
 ASSETS = Path(__file__).resolve().parent.parent / "ax_static"
