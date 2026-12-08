@@ -1195,8 +1195,6 @@ async def connect_openstl():
 @app.middleware("http")
 async def avatar_scope(request: Request, call_next):
     """New/unknown API routes cannot accidentally give avatar accounts owner access."""
-    if request.url.path in {"/api/voiceover/capabilities", "/api/voiceover/render"}:
-        return await call_next(request)
     if request.cookies.get("ax_session"):
         try:
             session = principal(request)
