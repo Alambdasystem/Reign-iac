@@ -17,7 +17,6 @@ from io import BytesIO
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from fastapi import HTTPException
-from websockets.asyncio.client import connect
 
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
@@ -147,6 +146,7 @@ async def render(settings, *, text, mode, voice, style):
     pcm = bytearray()
     transcript = []
     try:
+        from websockets.asyncio.client import connect
         async with connect(url, additional_headers={"Authorization": "Bearer " + settings["key"]},
                            open_timeout=12, close_timeout=3, ping_interval=20,
                            max_size=2 * 1024 * 1024) as ws:
