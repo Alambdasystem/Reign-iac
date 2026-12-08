@@ -40,8 +40,15 @@ ACCOUNT_ERRORS = {
     "grant_invalid": (403, "This saved login request expired or could not be verified. Start a new request."),
 }
 VOICEOVER_LIMITER = VoiceoverLimiter()
-VOICEOVER_BODY_LIMIT = 16 * 1024\nVOICEOVER_CORE_ERRORS = {\n    "voiceover_invalid_options", "voiceover_invalid_text", "voiceover_timeout",
-    "voiceover_invalid_configuration",\n    "voiceover_audio_too_large", "voiceover_invalid_audio", "voiceover_silent_audio",\n    "voiceover_incomplete", "voiceover_transcript_mismatch", "voiceover_provider_protocol",\n    "voiceover_provider_unavailable",\n}\nACCOUNT_BODY_LIMIT = 8192
+VOICEOVER_BODY_LIMIT = 16 * 1024
+VOICEOVER_CORE_ERRORS = {
+    "voiceover_invalid_options", "voiceover_invalid_text", "voiceover_timeout",
+    "voiceover_invalid_configuration",
+    "voiceover_audio_too_large", "voiceover_invalid_audio", "voiceover_silent_audio",
+    "voiceover_incomplete", "voiceover_transcript_mismatch", "voiceover_provider_protocol",
+    "voiceover_provider_unavailable",
+}
+ACCOUNT_BODY_LIMIT = 8192
 LOGIN_BODY_TIMEOUT = 10
 LOGOUT_CLEANUP_TIMEOUT = 2
 
