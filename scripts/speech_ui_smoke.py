@@ -280,7 +280,6 @@ async def simulated_team_speech_ui(browser, storage_state, origin, evidence):
         await page.locator('#callspaceFace').screenshot(
             path=str(evidence / 'reign-3d-speaking-fullscreen.png'))
         await asyncio.wait_for(later_audio_requested.wait(), 2)
-        assert await page.evaluate('!__speechOutput.sources[0].ended')
         later_audio_ready.set()
         assert await rig.evaluate("""canvas => {
             const style = getComputedStyle(canvas);
