@@ -22,6 +22,7 @@ from reign.owned_workflow import execute_owned_workflow
 from reign.tool_errors import ACTION_MESSAGES, BrowserActionError, browser_action_error_response
 from reign.voice import VoiceBroker, VoiceError, capabilities as voice_capabilities, read_offer, voice_error_response
 from reign.speech import PrivateSpeech, read_speech_request
+from reign.voiceover import VoiceoverError, VoiceoverRequest, capabilities as voiceover_capabilities, render as render_voiceover, voiceover_error_response
 
 
 def authorize(request: Request):
@@ -95,6 +96,7 @@ async def lifespan(app: FastAPI):
                 team_voice = TeamVoice(team, app.state.voice)
                 await team_voice.start()
             app.state.private_speech = PrivateSpeech(app.state.http)
+            app.state.voiceover_slots = asyncio.Semaphore(2)
             app.state.team = team
             app.state.team_media = team_media
             app.state.team_browser = team_browser
@@ -122,6 +124,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_exception_handler(VoiceError, voice_error_response)
+app.add_exception_handler(VoiceoverError, voiceover_error_response)
 app.add_exception_handler(BrowserOccupied, browser_occupied_response)
 app.add_exception_handler(BrowserActionError, browser_action_error_response)
 from reign.team_api import install as install_team_routes
@@ -400,6 +403,20 @@ async def voice_status():
 async def voice_offer(request: Request):
     return JSONResponse(await app.state.voice.offer(await read_offer(request)),
                         headers={"Cache-Control": "no-store"})
+
+@app.get("/api/voiceover/capabilities", dependencies=[Depends(authorize)])
+async def voiceover_service_capabilities():
+    return JSONResponse(voiceover_capabilities(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/voiceover/render", dependencies=[Depends(authorize)])
+async def voiceover_render(data: VoiceoverRequest):
+    from reign.voice import configuration as voice_configuration
+
+    settings = voice_configuration()
+    async with app.state.voiceover_slots:
+        result = await render_voiceover(settings, **data.model_dump())
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 class LinkedInDraft(BaseModel):
