@@ -773,7 +773,7 @@ async def external_voiceover_render(request: Request):
                 "voiceover_incomplete": "Voice service did not finish the voiceover.",
                 "voiceover_transcript_mismatch": "Spoken transcript did not match the supplied script.",
                 "voiceover_provider_protocol": "Realtime voice returned an unexpected session response.",
-                "voiceover_provider_unavailable": "Realtime voice is temporarily unavailable."
+                "voiceover_provider_unavailable": "Realtime voice is temporarily unavailable.",\n                "voiceover_invalid_configuration": "Voiceover service configuration needs attention."
             }
             raise VoiceoverError(status_code, code, messages[code]) from None
         raise VoiceoverError(503, "voiceover_core_unavailable",
