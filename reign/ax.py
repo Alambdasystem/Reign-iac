@@ -23,6 +23,10 @@ from reign.openstl import OpenSTLBridge
 from reign.config import checked_url
 from reign.session_errors import BROWSER_OCCUPIED_CODE, BrowserOccupied, browser_occupied_response
 from reign.voice import VOICE_ERRORS, VoiceError, read_offer, voice_error_response
+from reign.voiceover import (VoiceoverError, VoiceoverRequest, VoiceoverLimiter,
+                              authorize_token as authorize_voiceover_token,
+                              capabilities as voiceover_api_capabilities,
+                              voiceover_error_response, render as unused_voiceover_render)
 
 ACCOUNT_ERRORS = {
     "vault_not_ready": (503, "Secure saved accounts are not ready for this workspace."),
@@ -34,7 +38,7 @@ ACCOUNT_ERRORS = {
     "account_use_conflict": (409, "The saved login cannot be used in the current browser or conversation state."),
     "grant_invalid": (403, "This saved login request expired or could not be verified. Start a new request."),
 }
-ACCOUNT_BODY_LIMIT = 8192
+VOICEOVER_LIMITER = VoiceoverLimiter()\nVOICEOVER_CORE_ERRORS = {\n    "voiceover_invalid_options", "voiceover_invalid_text", "voiceover_timeout",\n    "voiceover_audio_too_large", "voiceover_invalid_audio", "voiceover_silent_audio",\n    "voiceover_incomplete", "voiceover_transcript_mismatch", "voiceover_provider_protocol",\n    "voiceover_provider_unavailable",\n}\nACCOUNT_BODY_LIMIT = 8192
 LOGIN_BODY_TIMEOUT = 10
 LOGOUT_CLEANUP_TIMEOUT = 2
 
@@ -703,6 +707,53 @@ async def voice_status(request: Request):
     return JSONResponse((await core("GET", "/api/voice", voice_errors=True)).json(),
                         headers={"Cache-Control": "no-store"})
 
+@app.get("/api/voiceover/capabilities")
+async def external_voiceover_capabilities(request: Request):
+    authorize_voiceover_token(request.headers.get("authorization", ""))
+    return JSONResponse(voiceover_api_capabilities(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/voiceover/render")
+async def external_voiceover_render(data: VoiceoverRequest, request: Request):
+    key_id = authorize_voiceover_token(request.headers.get("authorization", ""))
+    await VOICEOVER_LIMITER.acquire(key_id)
+    try:
+        result = await app.state.http.post(
+            core_origin() + "/api/voiceover/render",
+            headers={"Authorization": "Bearer " + configured("CORE_TOKEN")},
+            json=data.model_dump(), timeout=130)
+    except (HTTPException, httpx.RequestError):
+        raise VoiceoverError(503, "voiceover_core_unavailable",
+                             "REIGN Core is unavailable for voiceover.") from None
+    if result.status_code >= 400:
+        try:
+            code = result.json().get("code")
+        except (ValueError, AttributeError):
+            code = None
+        if code in VOICEOVER_CORE_ERRORS:
+            status_code = result.status_code if result.status_code in {413, 422, 502, 503, 504} else 502
+            messages = {
+                "voiceover_invalid_options": "Choose a supported mode, voice, and style.",
+                "voiceover_invalid_text": "Text does not fit the selected mode.",
+                "voiceover_timeout": "Voiceover generation timed out.",
+                "voiceover_audio_too_large": "Generated audio exceeds the service size limit.",
+                "voiceover_invalid_audio": "Voice service returned invalid audio.",
+                "voiceover_silent_audio": "Voice service returned silent audio.",
+                "voiceover_incomplete": "Voice service did not finish the voiceover.",
+                "voiceover_transcript_mismatch": "Spoken transcript did not match the supplied script.",
+                "voiceover_provider_protocol": "Realtime voice returned an unexpected session response.",
+                "voiceover_provider_unavailable": "Realtime voice is temporarily unavailable."
+            }
+            raise VoiceoverError(status_code, code, messages[code]) from None
+        raise VoiceoverError(503, "voiceover_core_unavailable",
+                             "REIGN Core is unavailable for voiceover.") from None
+    try:
+        payload = result.json()
+    except (ValueError, UnicodeError):
+        raise VoiceoverError(502, "voiceover_core_unavailable",
+                             "REIGN Core returned an invalid voiceover response.") from None
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
 
 @app.post("/api/voice/offer")
 async def voice_offer(request: Request):
@@ -1112,6 +1163,8 @@ async def connect_openstl():
 @app.middleware("http")
 async def avatar_scope(request: Request, call_next):
     """New/unknown API routes cannot accidentally give avatar accounts owner access."""
+    if request.url.path in {"/api/voiceover/capabilities", "/api/voiceover/render"}:
+        return await call_next(request)
     if request.cookies.get("ax_session"):
         try:
             session = principal(request)
