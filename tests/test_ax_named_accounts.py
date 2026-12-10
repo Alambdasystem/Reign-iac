@@ -42,6 +42,7 @@ class NamedAccountTests(unittest.TestCase):
     def setUpClass(cls):
         cls.verifier = ax_auth.hash_password(PASSWORD)
         cls.rotated_verifier = ax_auth.hash_password("different-synthetic-avatar-password")
+        cls.node_manager_verifier = ax_auth.hash_password("synthetic-node-manager-password-for-tests")
 
     def setUp(self):
         self.env = patch.dict(os.environ, {**SETTINGS, "AX_AVATAR_USERS_JSON": account_config(self.verifier)})
@@ -320,6 +321,67 @@ class NamedAccountTests(unittest.TestCase):
                 self.restore(saved)
                 self.assertEqual(self.client.get("/api/me").status_code, 401)
                 ax.openstl.grants.clear()
+
+    def test_node_manager_role_can_only_manage_nodes_and_is_revocable(self):
+        node_config = lambda verifier: json.dumps({
+            "node-tester": {"display_name": "Temporary Node Tester", "password_hash": verifier}})
+        with patch.dict(os.environ, {"AX_NODE_MANAGER_USERS_JSON": node_config(self.node_manager_verifier)}):
+            response = self.client.post("/login", json={
+                "username": "node-tester", "password": "synthetic-node-manager-password-for-tests"})
+            self.assertEqual(response.status_code, 200, response.text)
+            profile = response.json()
+            self.assertEqual(profile["role"], "node_manager")
+            self.assertEqual(profile["landing_path"], "/nodes")
+            self.assertEqual(profile["capabilities"], {
+                "avatar_lab": False, "managed_browser": False, "external_computer": False,
+                "voice": False, "ai_chat": False, "node_management": True})
+            self.assertEqual(self.client.get("/", follow_redirects=False).headers["location"], "/nodes")
+            self.assertEqual(self.client.get("/nodes").status_code, 200)
+
+            async def fake_core(method, path, data=None):
+                if path == "/api/nodes":
+                    return httpx.Response(200, json={"nodes": []})
+                if path == "/api/nodes/enroll":
+                    return httpx.Response(200, json={"node_id": "test-node", "token": "one-time-secret"})
+                if path == "/api/nodes/route-preview/model.inference":
+                    return httpx.Response(200, json={"eligible_nodes": []})
+                if path == "/api/nodes/test-node/disable":
+                    return httpx.Response(200, json={"node_id": "test-node", "disabled": True})
+                raise AssertionError(f"unexpected Core path {path}")
+
+            with patch.object(ax, "core", side_effect=fake_core) as core:
+                self.assertEqual(self.client.get("/api/nodes").json(), {"nodes": []})
+                self.assertEqual(self.client.get("/api/nodes/route-preview/model.inference").status_code, 200)
+                enrolled = self.client.post("/api/nodes/enroll", headers=self.csrf(), json={})
+                self.assertEqual(enrolled.status_code, 200, enrolled.text)
+                self.assertEqual(enrolled.headers["cache-control"], "no-store")
+                disabled = self.client.post("/api/nodes/test-node/disable", headers=self.csrf())
+                self.assertEqual(disabled.status_code, 200, disabled.text)
+                self.assertEqual(core.await_count, 4)
+
+            denied = [
+                ("GET", "/api/status"), ("GET", "/api/voice"),
+                ("GET", "/api/genesis/agents"), ("GET", "/api/accounts"),
+                ("GET", "/api/sessions/active"), ("POST", "/api/chat"),
+                ("POST", "/api/nodes/test-node/heartbeat"),
+                ("POST", "/api/nodes/test-node/disable/extra"),
+                ("POST", "/api/nodes/enroll/extra"), ("GET", "/api/future-owner-route"),
+                ("GET", "/guardrails"), ("GET", "/genesis"),
+            ]
+            with patch.object(ax, "core", new_callable=AsyncMock) as core:
+                for method, path in denied:
+                    with self.subTest(method=method, path=path):
+                        result = self.client.request(method, path, json={},
+                            headers={**self.csrf(), "X-Node-Token": "a" * 64},
+                            follow_redirects=False)
+                        self.assertEqual(result.status_code, 403)
+                        self.assertEqual(result.headers["cache-control"], "no-store")
+                core.assert_not_awaited()
+
+            os.environ["AX_NODE_MANAGER_USERS_JSON"] = "{}"
+            self.assertEqual(self.client.get("/api/nodes").status_code, 401)
+            os.environ["AX_NODE_MANAGER_USERS_JSON"] = node_config(self.rotated_verifier)
+            self.assertEqual(self.client.get("/api/nodes").status_code, 401)
 
     def test_configuration_rejects_role_escalation_and_unsafe_verifiers(self):
         invalid = [account_config(self.verifier, role="owner"),

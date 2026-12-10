@@ -93,8 +93,8 @@ def hash_password(password):
     return f"pbkdf2_sha256${PASSWORD_ITERATIONS}${_encoded(salt)}${_encoded(key)}"
 
 
-def _accounts():
-    raw = os.environ.get("AX_AVATAR_USERS_JSON", "")
+def _parse_accounts(variable):
+    raw = os.environ.get(variable, "")
     if not raw:
         return {}
     if len(raw) > 32768:
@@ -118,6 +118,22 @@ def _accounts():
     return accounts
 
 
+def _accounts():
+    return _parse_accounts("AX_AVATAR_USERS_JSON")
+
+
+def _node_manager_accounts():
+    return _parse_accounts("AX_NODE_MANAGER_USERS_JSON")
+
+
+def _named_accounts():
+    avatars = _accounts()
+    node_managers = _node_manager_accounts()
+    if avatars.keys() & node_managers.keys():
+        raise AuthConfigurationError()
+    return {**avatars, **node_managers}
+
+
 @dataclass(frozen=True)
 class Identity:
     username: str
@@ -137,11 +153,11 @@ def employee_candidate(username, password):
         return False
     if not USERNAME.fullmatch(name):
         raise InvalidCredentials()
-    return name not in _accounts()
+    return name not in _named_accounts()
 
 
 def reserved_username(username):
-    return username in {"", "owner", "admin"} or username in _accounts()
+    return username in {"", "owner", "admin"} or username in _named_accounts()
 
 
 def identity_for(username, role):
@@ -152,13 +168,17 @@ def identity_for(username, role):
             raise AuthConfigurationError()
         revision = hashlib.sha256(password.encode("utf-8")).hexdigest()
         return Identity("admin", "Owner", "owner", revision)
-    if role != "avatar":
+    if role not in {"avatar", "node_manager"}:
         raise InvalidSession()
-    account = _accounts().get(username)
+    accounts = _named_accounts()
+    account = accounts.get(username)
+    if account is not None and ((role == "avatar" and username in _node_manager_accounts())
+                               or (role == "node_manager" and username in _accounts())):
+        raise AuthConfigurationError()
     if account is None:
         raise InvalidSession()
     revision = hashlib.sha256(account["password_hash"].encode("ascii")).hexdigest()
-    return Identity(username, account["display_name"].strip(), "avatar", revision)
+    return Identity(username, account["display_name"].strip(), role, revision)
 
 
 def authenticate(username, password):
@@ -173,7 +193,8 @@ def authenticate(username, password):
         return identity
     if not USERNAME.fullmatch(username):
         raise InvalidCredentials()
-    account = _accounts().get(username)
+    accounts = _named_accounts()
+    account = accounts.get(username)
     # Unknown users consume the same bounded KDF work as a wrong named password.
     salt, expected = _verifier(account["password_hash"]) if account else (bytes(16), bytes(32))
     actual = hashlib.pbkdf2_hmac("sha256", raw, salt, PASSWORD_ITERATIONS, dklen=32)
@@ -182,7 +203,8 @@ def authenticate(username, password):
     # Keep the revision of the exact verifier checked above. The HTTP handler
     # compares it with current configuration after the KDF finishes.
     revision = hashlib.sha256(account["password_hash"].encode("ascii")).hexdigest()
-    return Identity(username, account["display_name"].strip(), "avatar", revision)
+    role = "node_manager" if username in _node_manager_accounts() else "avatar"
+    return Identity(username, account["display_name"].strip(), role, revision)
 
 
 @dataclass(frozen=True)
@@ -261,11 +283,14 @@ class AuthState:
 def profile(session):
     identity = session.identity
     owner = identity.role == "owner"
+    node_manager = identity.role == "node_manager"
     return {"authenticated": True, "username": identity.username,
             "display_name": identity.display_name, "role": identity.role,
-            "landing_path": "/" if owner else "/team" if identity.role == "employee" else "/avatar-lab",
-            "capabilities": {"avatar_lab": True, "managed_browser": owner,
-                             "external_computer": False, "voice": owner, "ai_chat": owner}}
+            "landing_path": "/" if owner else "/team" if identity.role == "employee" else
+                            "/nodes" if node_manager else "/avatar-lab",
+            "capabilities": {"avatar_lab": not node_manager, "managed_browser": owner,
+                             "external_computer": False, "voice": owner, "ai_chat": owner,
+                             **({"node_management": True} if node_manager else {})}}
 
 
 def valid_csrf(session, supplied, cookie):

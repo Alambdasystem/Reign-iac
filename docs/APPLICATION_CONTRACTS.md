@@ -65,6 +65,16 @@ avatar session, including browser, saved accounts, chat, voice and Open STL
 management. The Core pilot remains a single-owner workspace; this limited lab
 role does not add multi-user data isolation to Core.
 
+A separate `AX_NODE_MANAGER_USERS_JSON` environment variable accepts the same
+named-user schema but grants the fixed `node_manager` role. This role lands on
+`/nodes` and is allowed only to list nodes, preview routing, enroll nodes and
+disable nodes. Every other protected route is denied by method and path at the
+AX boundary; node-device heartbeats continue to use their separate device token.
+The role has no chat, voice, Genesis, browser, vault or owner-console access.
+Remove its username from this variable to revoke active sessions immediately;
+rotate the verifier to invalidate sessions and require reauthentication. Keep
+the generated password and verifier in private Render configuration only.
+
 Sessions are signed and tracked by the current AX process. Logout revokes the
 session on the server before clearing its cookies, so copying an old cookie does
 not keep it valid. Sessions also expire after a process restart or account
