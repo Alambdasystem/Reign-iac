@@ -170,8 +170,11 @@ def identity_for(username, role):
         return Identity("admin", "Owner", "owner", revision)
     if role not in {"avatar", "node_manager"}:
         raise InvalidSession()
-    accounts = _accounts() if role == "avatar" else _node_manager_accounts()
+    accounts = _named_accounts()
     account = accounts.get(username)
+    if account is not None and ((role == "avatar" and username in _node_manager_accounts())
+                               or (role == "node_manager" and username in _accounts())):
+        raise AuthConfigurationError()
     if account is None:
         raise InvalidSession()
     revision = hashlib.sha256(account["password_hash"].encode("ascii")).hexdigest()
