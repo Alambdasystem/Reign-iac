@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SERVICES = ("core", "ax", "computer", "temporal")
+SERVICES = ("core", "ax", "computer", "temporal", "testing-node")
 
 
 def workspace_acceptance(sha, initial, restart):
