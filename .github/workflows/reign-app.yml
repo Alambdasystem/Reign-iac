@@ -72,9 +72,9 @@ jobs:
           done
       - name: Testing Node offline configuration smoke
         run: |
-          docker run --rm --network none --read-only --user 10001:10001 \\
-            --cap-drop ALL --security-opt no-new-privileges \\
-            --tmpfs /tmp:rw,nosuid,noexec,mode=1777,size=16m \\
+          docker run --rm --network none --read-only --user 10001:10001 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,noexec,mode=1777,size=16m \
             --entrypoint python reign-testing-node:ci -m reign.testing_node --self-test
       - name: Offline nonroot Tailscale daemon and CLI smoke
         timeout-minutes: 2
@@ -90,7 +90,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: four-service-acceptance-${{ github.run_id }}
+          name: five-service-acceptance-${{ github.run_id }}
           path: artifacts/smoke/
           if-no-files-found: ignore
           retention-days: 7
