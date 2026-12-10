@@ -35,9 +35,15 @@ jobs:
       - name: Build the exact images to be tested and published
         run: |
           set -euo pipefail
-          for service in core ax computer temporal; do
+          for service in core ax computer temporal testing-node; do
             docker build --platform linux/amd64 -f "services/$service/Dockerfile" -t "reign-$service:ci" .
           done
+      - name: Testing Node offline configuration smoke
+        run: |
+          docker run --rm --network none --read-only --user 10001:10001 \\
+            --cap-drop ALL --security-opt no-new-privileges \\
+            --tmpfs /tmp:rw,nosuid,noexec,mode=1777,size=16m \\
+            --entrypoint python reign-testing-node:ci -m reign.testing_node --self-test
       - name: Offline nonroot Tailscale storage and daemon restart smoke
         timeout-minutes: 2
         run: |
