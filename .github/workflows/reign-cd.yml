@@ -40,9 +40,9 @@ jobs:
           done
       - name: Testing Node offline configuration smoke
         run: |
-          docker run --rm --network none --read-only --user 10001:10001 \\
-            --cap-drop ALL --security-opt no-new-privileges \\
-            --tmpfs /tmp:rw,nosuid,noexec,mode=1777,size=16m \\
+          docker run --rm --network none --read-only --user 10001:10001 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,noexec,mode=1777,size=16m \
             --entrypoint python reign-testing-node:ci -m reign.testing_node --self-test
       - name: Offline nonroot Tailscale storage and daemon restart smoke
         timeout-minutes: 2
@@ -53,7 +53,7 @@ jobs:
             --read-only --tmpfs /tmp:rw,nosuid,noexec,mode=1777,size=32m \
             --mount "type=bind,source=$PWD/scripts/tailscale_daemon_smoke.py,target=/smoke/tailscale_daemon_smoke.py,readonly" \
             --entrypoint python reign-core:ci /smoke/tailscale_daemon_smoke.py
-      - name: Test all four images before publishing
+      - name: Test all five images before publishing
         run: bash scripts/container_smoke.sh
       - name: Publish tested images and record immutable digests
         env:
@@ -77,7 +77,7 @@ jobs:
             exit 1
           fi
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          for service in core ax computer temporal; do
+          for service in core ax computer temporal testing-node; do
             image="ghcr.io/$owner/reign-$service:$SOURCE_SHA"
             docker tag "reign-$service:ci" "$image"
             # A registry-side interruption can occur after some layers upload.
