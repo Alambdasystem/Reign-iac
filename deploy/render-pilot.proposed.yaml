@@ -147,6 +147,38 @@ services:
     name: reign-account-vault
     mountPath: /var/data/reign-vault
     sizeGB: 1
+- type: worker
+  name: reign-testing-node-1
+  runtime: image
+  plan: 0.5c-512mb
+  region: oregon
+  numInstances: 1
+  image:
+    url: ghcr.io/alambdasystem/reign-testing-node@sha256:7f20493b52ee5e1e1cbfb401566a585b5203fa39460dc42d23e84379a011424c
+  envVars:
+  - key: REIGN_NODE_ID
+    value: testing-node-1
+  - key: REIGN_NODE_MANAGER_URL
+    value: https://reign-ax-pilot-d934.onrender.com
+  - key: REIGN_NODE_PEER
+    value: render-reign-core
+  - key: REIGN_NODE_HEARTBEAT_SECONDS
+    value: '30'
+  - key: REIGN_TAILSCALE_ENABLED
+    value: '1'
+  - key: REIGN_TAILSCALE_HOSTNAME
+    value: testing-node-1
+  - key: REIGN_TAILSCALE_TAGS
+    value: tag:reign-render-test
+  # Set these through Render secrets after the Tailscale device and node are enrolled.
+  - key: REIGN_TAILSCALE_AUTHKEY
+    sync: false
+  - key: REIGN_NODE_TOKEN
+    sync: false
+  disk:
+    name: reign-testing-node-1-state
+    mountPath: /var/data/reign-vault
+    sizeGB: 1
 - type: web
   name: reign-ax-pilot
   runtime: image
