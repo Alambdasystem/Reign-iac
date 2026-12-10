@@ -206,6 +206,8 @@ services:
     generateValue: true
   - key: AX_AVATAR_USERS_JSON
     sync: false
+  - key: AX_NODE_MANAGER_USERS_JSON
+    sync: false
   - key: AX_PUBLIC_ORIGIN
     fromService:
       name: reign-ax-pilot
