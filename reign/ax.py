@@ -166,6 +166,8 @@ def user(request: Request):
     session = principal(request)
     if session.identity.role == "owner":
         return "admin"
+    if session.identity.role == "node_manager":
+        return session.identity.username
     # Middleware checks the member's live Core grant for every protected request.
     # This flag is never sourced from cookies, query parameters or a browser claim.
     if session.identity.role == "employee" and getattr(request.state, "console_access", False):
@@ -277,6 +279,9 @@ app.mount("/assets", AXStaticFiles(directory=ASSETS), name="assets")
 async def console(request: Request):
     try:
         role = principal(request).identity.role
+        if role == "node_manager":
+            return RedirectResponse("/nodes", status_code=303,
+                                    headers={"Cache-Control": "no-store"})
         if role == "avatar" or (role == "employee" and not getattr(request.state, "console_access", False)):
             return RedirectResponse("/team" if role == "employee" else "/avatar-lab", status_code=303,
                                     headers={"Cache-Control": "no-store"})
@@ -399,7 +404,10 @@ async def health():
 
 @app.get("/api/me")
 async def me(request: Request):
-    profile = ax_auth.profile(await team.current(request))
+    session = principal(request)
+    profile = ax_auth.profile(session)
+    if session.identity.role == "employee":
+        await team.current(request, session=session)
     if profile["role"] == "employee" and getattr(request.state, "console_access", False):
         profile["landing_path"] = "/"
         profile["capabilities"].update(voice=True, ai_chat=True, genesis=True, managed_browser=False)
@@ -1320,6 +1328,22 @@ async def avatar_scope(request: Request, call_next):
             session = None
         if session is not None and session.identity.role != "owner":
             path = request.url.path
+            if session.identity.role == "node_manager":
+                node_read = request.method in {"GET", "HEAD"}
+                node_route = (
+                    (path == "/nodes" and node_read)
+                    or (path == "/api/nodes" and node_read)
+                    or (path.startswith("/api/nodes/route-preview/") and node_read)
+                    or (path == "/api/nodes/enroll" and request.method == "POST")
+                    or (re.fullmatch(r"/api/nodes/[a-z][a-z0-9-]{1,62}/disable", path)
+                        and request.method == "POST")
+                )
+                if path in {"/", "/api/me"}:
+                    return await call_next(request)
+                if not node_route:
+                    return JSONResponse({"detail": "Node manager access required"}, status_code=403,
+                                        headers={"Cache-Control": "no-store"})
+                return await call_next(request)
             # Public assets and ordinary page redirects must not hit Core.
             sensitive = path in {"/", "/genesis", "/guardrails", "/nodes", "/connect/openstl", "/api/me"} or path == "/api" or path.startswith("/api/")
             if not sensitive:
