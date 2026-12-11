@@ -1454,4 +1454,9 @@ async def avatar_scope(request: Request, call_next):
                 permitted = False
             if path in {"/", "/api/me"}:
                 return await call_next(request)
-            console_allowed = (se
+            console_allowed = (session.identity.role == "employee"
+                               and getattr(request.state, "console_access", False) and permitted)
+            if not (team_allowed or catalog_allowed or console_allowed):
+                return JSONResponse({"detail": "Owner access required"}, status_code=403,
+                                    headers={"Cache-Control": "no-store"})
+    return await call_next(request)
