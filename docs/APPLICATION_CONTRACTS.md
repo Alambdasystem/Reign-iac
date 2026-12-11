@@ -82,6 +82,9 @@ the generated password and verifier in private Render configuration only.
 keep these accounts separate from Avatar Lab and node-manager accounts. Removing
 an account or rotating its verifier revokes existing sessions on the next
 request. The existing `AX_ADMIN_PASSWORD` owner login remains supported.
+Only an owner can rotate an enrolled node's token. Rotation revokes the old
+token immediately, clears online heartbeat and app-inventory state, and reveals
+the new random token once for secure placement in the node's environment.
 
 Sessions are signed and tracked by the current AX process. Logout revokes the
 session on the server before clearing its cookies, so copying an old cookie does

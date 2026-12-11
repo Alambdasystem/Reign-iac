@@ -1311,6 +1311,15 @@ async def node_disable(node_id: str, request: Request):
     return JSONResponse(result.json(), headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/nodes/{node_id}/token/rotate")
+async def node_token_rotate(node_id: str, request: Request):
+    csrf(request)
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", node_id):
+        raise HTTPException(422, "Invalid node ID")
+    result = await core("POST", f"/api/nodes/{node_id}/token/rotate")
+    return JSONResponse(result.json(), headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/node-jobs")
 async def node_jobs(request: Request):
     user(request)

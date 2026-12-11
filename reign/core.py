@@ -830,6 +830,17 @@ async def nodes_enroll(data: NodeEnrollRequest):
         raise HTTPException(422, "Node enrollment rejected") from None
 
 
+@app.post("/api/nodes/{node_id}/token/rotate", dependencies=[Depends(authorize)])
+async def node_token_rotate(node_id: str):
+    from reign.distributed_nodes import NodeDenied
+    try:
+        return node_registry().rotate_token(node_id)
+    except NodeDenied:
+        raise HTTPException(404, "Node credential rotation denied") from None
+    except ValueError:
+        raise HTTPException(422, "Invalid node ID") from None
+
+
 @app.post("/api/nodes/{node_id}/heartbeat")
 async def node_heartbeat(node_id: str, request: Request):
     from reign.distributed_nodes import NodeDenied, heartbeat_body

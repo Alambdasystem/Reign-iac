@@ -49,6 +49,20 @@ class NodeAXTests(unittest.TestCase):
                 self.assertEqual(client.get("/training").status_code, 403)
                 self.assertEqual(client.get("/rewards").status_code, 403)
                 self.assertEqual(client.get("/api/node-rewards").status_code, 403)
+                self.assertEqual(client.post("/api/nodes/testing-node-1/token/rotate").status_code, 403)
+
+    def test_owner_can_rotate_node_token_with_csrf_and_token_is_returned_once(self):
+        with patch.dict(os.environ, SETTINGS):
+            with TestClient(app, base_url="https://ax.example.com") as client:
+                self.assertEqual(client.post("/login", json={"password": "p" * 40}).status_code, 200)
+                with patch("reign.ax.core", new=AsyncMock(return_value=httpx.Response(
+                        200, json={"node_id": "testing-node-1", "enrollment_token": "a" * 64,
+                                   "status": "awaiting_heartbeat", "dispatch_enabled": False}))):
+                    result = client.post("/api/nodes/testing-node-1/token/rotate", json={},
+                                         headers={"Origin": "https://ax.example.com",
+                                                  "X-CSRF-Token": client.cookies.get("ax_csrf")})
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(result.json()["enrollment_token"], "a" * 64)
 
     def test_node_job_proxy_rejects_missing_token_and_forwards_scoped_token(self):
         with patch.dict(os.environ, SETTINGS):

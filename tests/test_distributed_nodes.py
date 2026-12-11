@@ -102,6 +102,16 @@ class NodeInventoryTests(unittest.TestCase):
         self.assertEqual(self.registry.list_jobs()[0]["status"], "failed")
         self.assertEqual(self.registry.list_rewards()["entries"], [])
 
+    def test_owner_rotation_invalidates_old_token_and_returns_one_new_token(self):
+        node = self.registry.enroll("render-a", "render", "Render worker", [])
+        rotated = self.registry.rotate_token(node["node_id"])
+        self.assertEqual(rotated["status"], "awaiting_heartbeat")
+        with self.assertRaises(NodeDenied):
+            self.registry.heartbeat(node["node_id"], node["enrollment_token"], [])
+        accepted = self.registry.heartbeat(node["node_id"], rotated["enrollment_token"], [])
+        self.assertTrue(accepted["accepted"])
+        self.assertEqual(self.registry.list_nodes()[0]["status"], "online")
+
     def test_capability_and_duplicate_rejection(self):
         with self.assertRaises(ValueError):
             self.registry.enroll("bad name", "render", "Bad", [])

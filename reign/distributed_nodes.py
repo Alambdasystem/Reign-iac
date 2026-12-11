@@ -230,6 +230,23 @@ class NodeRegistry:
             db.execute("UPDATE nodes SET last_seen=? WHERE node_id=?", (seen, node_id))
         return {"node_id": node_id, "accepted": True, "inventory_updated": apps is not None, "dispatch_enabled": False}
 
+    def rotate_token(self, node_id: str) -> dict:
+        """Replace a node credential and reveal the replacement only once."""
+        node_id = _id(node_id)
+        token = secrets.token_hex(32)
+        digest = self._digest(token)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute(
+                "UPDATE nodes SET token_hash=?,last_seen=NULL WHERE node_id=? AND enabled=1",
+                (digest, node_id),
+            )
+            if not updated.rowcount:
+                raise NodeDenied("Node credential rotation denied")
+            db.execute("DELETE FROM node_apps WHERE node_id=?", (node_id,))
+        return {"node_id": node_id, "enrollment_token": token,
+                "status": "awaiting_heartbeat", "dispatch_enabled": False}
+
     def list_nodes(self) -> list[dict]:
         now = self._now()
         with closing(self._connect()) as db:
