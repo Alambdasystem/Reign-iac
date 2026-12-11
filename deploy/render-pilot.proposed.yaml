@@ -11,7 +11,7 @@ services:
   region: oregon
   numInstances: 1
   image:
-    url: ghcr.io/alambdasystem/reign-temporal@sha256:47ae69225d2f058de9b00a39d6d39698404f97d7f33b5d3c06eb8b51a529d2ef
+    url: ghcr.io/alambdasystem/reign-temporal@sha256:846f93d1c959703f9ef76d7cd54e57c31859bc4b23d8f31707ef644472538685
   envVars:
   - key: PORT
     value: '7233'
@@ -26,7 +26,7 @@ services:
   region: oregon
   numInstances: 1
   image:
-    url: ghcr.io/alambdasystem/reign-computer@sha256:ab7d77a635637eee241da233bc8a16163ccc8346abd050b6b9fecbb6a939bf47
+    url: ghcr.io/alambdasystem/reign-computer@sha256:1b8c620572341740d245e507818302d28d10728d4dcc4e63e15bbaf198054385
   envVars:
   - key: PORT
     value: '10000'
@@ -64,7 +64,7 @@ services:
   region: oregon
   numInstances: 1
   image:
-    url: ghcr.io/alambdasystem/reign-core@sha256:b1cacb81d4410014bf1cfdac50d20514ee6a369de2c37d1cd198fd49e9ad7b0a
+    url: ghcr.io/alambdasystem/reign-core@sha256:915b8f864d03258abf004629a6d55b738e3bf7ba6517fb2a39e02e17db4b56f5
   envVars:
   - key: PORT
     value: '10000'
@@ -158,7 +158,7 @@ services:
   region: oregon
   numInstances: 1
   image:
-    url: ghcr.io/alambdasystem/reign-testing-node@sha256:e30f7e144232efb389dd50ee5c0ac024ae10dfaa9789ba542621521b9b8133d1
+    url: ghcr.io/alambdasystem/reign-testing-node@sha256:e4a0323c93b81f1744ba67262657d29fa468c7f55306c32071d77b79ed2b1787
   envVars:
   - key: REIGN_NODE_ID
     value: testing-node-1
@@ -192,7 +192,7 @@ services:
   region: oregon
   numInstances: 1
   image:
-    url: ghcr.io/alambdasystem/reign-ax@sha256:cb17661e5324712e061f310c7b65e603c954cf392b4ed587ca524e8372baeaf3
+    url: ghcr.io/alambdasystem/reign-ax@sha256:2c707c574c807223f3149b9309da5d92609fb09b226e476409c38f99cd010418
   envVars:
   - key: PORT
     value: '10000'
