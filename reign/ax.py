@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 16127)
-Total output lines: 1462
-
 """UltraView AX: authenticated human console for the private REIGN Core."""
 import asyncio
 import hashlib
@@ -557,7 +554,352 @@ def session_id(value: str) -> str:
 def core_origin():
     base = os.environ.get("CORE_URL", "").rstrip("/")
     if not base.startswith("https://") and not (os.environ.get("AX_ALLOW_INTERNAL_HTTP") == "1" and base.startswith("http://")):
-        raise HTTPException(503, "Core e…4127 tokens truncated…                            "max_characters", "ai_voice_disclosure_required"],
+        raise HTTPException(503, "Core endpoint not configured securely")
+    return base
+
+
+async def core(method, path, data=None, voice_errors=False, account_errors=False):
+    try:
+        base = core_origin()
+        result = await app.state.http.request(method, base + path,
+            headers={"Authorization": "Bearer " + configured("CORE_TOKEN")}, json=data,
+            **({"timeout": 40} if voice_errors else {}),
+            **({"follow_redirects": False} if account_errors else {}))
+    except HTTPException:
+        if account_errors:
+            raise AccountError("vault_unavailable") from None
+        if voice_errors:
+            raise VoiceError("voice_core_unavailable") from None
+        raise
+    except httpx.RequestError:
+        if account_errors:
+            raise AccountError("vault_unavailable") from None
+        if voice_errors:
+            raise VoiceError("voice_core_unavailable") from None
+        raise HTTPException(503, "Core unavailable")
+    if account_errors and 300 <= result.status_code < 400:
+        raise AccountError("vault_unavailable")
+    if result.status_code >= 400:
+        if account_errors:
+            try:
+                code = result.json().get("code")
+            except (ValueError, AttributeError):
+                code = None
+            raise AccountError(code)
+        if voice_errors:
+            try:
+                code = result.json().get("code")
+            except (ValueError, AttributeError):
+                code = None
+            # Trust the closed error code, never a downstream error message.
+            raise VoiceError(code if isinstance(code, str) and code in VOICE_ERRORS else "voice_core_unavailable")
+        if method == "POST" and path == "/api/sessions" and result.status_code == 409:
+            try:
+                code = result.json().get("code")
+            except (ValueError, AttributeError):
+                code = None
+            if code == BROWSER_OCCUPIED_CODE:
+                raise BrowserOccupied()
+        raise HTTPException(result.status_code, "Core request failed")
+    return result
+
+
+install_mail_ax(app, principal, session_csrf, core)
+
+
+def account_result(response):
+    try:
+        result = response.json()
+    except (ValueError, UnicodeError):
+        raise AccountError("vault_unavailable") from None
+    if not isinstance(result, dict):
+        raise AccountError("vault_unavailable")
+    return result
+
+
+@app.get("/api/accounts")
+async def accounts(request: Request):
+    account_authorize(request)
+    result = account_result(await core("GET", "/api/accounts", account_errors=True))
+    vault, records = result.get("vault"), result.get("accounts")
+    if (not isinstance(vault, dict) or type(vault.get("ready")) is not bool
+            or type(vault.get("durable")) is not bool or not isinstance(records, list)
+            or len(records) > 100):
+        raise AccountError("vault_unavailable")
+    code = vault.get("code")
+    if not isinstance(code, str) or code not in ACCOUNT_ERRORS:
+        code = None if vault["ready"] and vault["durable"] else "vault_not_ready"
+    return JSONResponse({"vault": {"ready": vault["ready"], "durable": vault["durable"], "code": code},
+                         "accounts": [account_metadata(item) for item in records]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/accounts")
+async def save_account(request: Request):
+    account_authorize(request, write=True)
+    value = await account_body(request)
+    if set(value) != {"label", "origin", "username", "password"}:
+        raise AccountError("invalid_account")
+    data = {"label": account_text(value["label"], 80, trim=True),
+            "origin": account_origin(value["origin"]),
+            "username": account_text(value["username"], 320),
+            "password": account_text(value["password"], 1024, allow_whitespace=True)}
+    result = account_result(await core("POST", "/api/accounts", data, account_errors=True))
+    return JSONResponse({"account": account_metadata(result.get("account"))}, status_code=201,
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/accounts/{aid}")
+async def remove_account(aid: str, request: Request):
+    account_authorize(request, write=True)
+    identifier = account_identifier(aid)
+    if await account_body(request, empty=True):
+        raise AccountError("invalid_account")
+    result = account_result(await core("DELETE", f"/api/accounts/{identifier}", account_errors=True))
+    if result.get("status") != "deleted" or result.get("id") != identifier:
+        raise AccountError("vault_unavailable")
+    return JSONResponse({"status": "deleted", "id": identifier}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/accounts/{aid}/use")
+async def use_account(aid: str, request: Request):
+    account_authorize(request, write=True)
+    identifier = account_identifier(aid)
+    value = await account_body(request)
+    if "session_id" not in value or set(value) - {"session_id", "thread_id"}:
+        raise AccountError("invalid_account")
+    data = {"session_id": account_identifier(value["session_id"])}
+    if "thread_id" in value:
+        data["thread_id"] = account_identifier(value["thread_id"]) if value["thread_id"] is not None else None
+    result = account_result(await core("POST", f"/api/accounts/{identifier}/use", data, account_errors=True))
+    # The use route returns the normal public graph snapshot, never credentials
+    # or a broker grant. Keep its surface identical to the existing chat API.
+    fields = {"thread_id", "run_id", "status", "answer", "error", "session_id", "events",
+              "usage", "memory", "turns", "max_turns", "continuable"}
+    if not isinstance(result.get("thread_id"), str) or not isinstance(result.get("status"), str):
+        raise AccountError("vault_unavailable")
+    return JSONResponse({key: item for key, item in result.items() if key in fields},
+                        headers={"Cache-Control": "no-store"})
+
+@app.get("/api/readyz")
+async def ready(request: Request):
+    supplied = request.headers.get("authorization", "").removeprefix("Bearer ")
+    if not secrets.compare_digest(supplied, configured("CORE_TOKEN")):
+        raise HTTPException(401, "Unauthorized")
+    return (await core("GET", "/api/readyz")).json()
+
+@app.get("/api/sessions/active")
+async def active_session(request: Request):
+    user(request)
+    return JSONResponse((await core("GET", "/api/sessions/active")).json(),
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/sessions/{sid}")
+async def session(sid: str, request: Request):
+    user(request)
+    return (await core("GET", f"/api/sessions/{session_id(sid)}")).json()
+
+@app.get("/api/sessions/{sid}/frame")
+async def frame(sid: str, request: Request):
+    user(request)
+    result = await core("GET", f"/api/sessions/{session_id(sid)}/frame")
+    headers = {"Cache-Control": "no-store"}
+    for name in ("X-Frame-Sequence", "X-Frame-Timestamp", "X-Session-ID"):
+        if name in result.headers:
+            headers[name] = result.headers[name]
+    return Response(result.content, media_type="image/jpeg", headers=headers)
+
+@app.post("/api/sessions")
+async def open_session(request: Request):
+    csrf(request)
+    return (await core("POST", "/api/sessions", await request.json())).json()
+
+@app.post("/api/sessions/{sid}/{action}")
+async def action(sid: str, action: str, request: Request):
+    csrf(request)
+    if action not in ("navigate", "control", "input"):
+        raise HTTPException(404)
+    return (await core("POST", f"/api/sessions/{session_id(sid)}/{action}", await request.json())).json()
+
+@app.delete("/api/sessions/{sid}")
+async def close(sid: str, request: Request):
+    csrf(request)
+    return (await core("DELETE", f"/api/sessions/{session_id(sid)}")).json()
+
+
+@app.get("/api/agent")
+async def agent(request: Request):
+    user(request)
+    return JSONResponse((await core("GET", "/api/agent")).json(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/voice")
+async deWarning: truncated output (original token count: 4001)
+Total output lines: 350
+
+f voice_status(request: Request):
+    user(request)
+    return JSONResponse((await core("GET", "/api/voice", voice_errors=True)).json(),
+                        headers={"Cache-Control": "no-store"})
+
+@app.get("/api/voiceover/capabilities")
+async def external_voiceover_capabilities(request: Request):
+    return JSONResponse(voiceover_api_capabilities(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/voiceover/render")
+async def external_voiceover_render(request: Request):
+    client_id = request.client.host if request.client else "unknown"
+    await VOICEOVER_LIMITER.acquire(client_id)
+    length = request.headers.get("content-length")
+    if length:
+        try:
+            if int(length) > VOICEOVER_BODY_LIMIT:
+                raise VoiceoverError(413, "voiceover_invalid_text",
+                                     "Voiceover request exceeds the service size limit.")
+        except ValueError:
+            raise VoiceoverError(400, "voiceover_invalid_text",
+                                 "Voiceover request body is invalid.") from None
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > VOICEOVER_BODY_LIMIT:
+            raise VoiceoverError(413, "voiceover_invalid_text",
+                                 "Voiceover request exceeds the service size limit.")
+        body.extend(chunk)
+    try:
+        data = VoiceoverRequest.model_validate_json(bytes(body))
+    except (ValidationError, ValueError, UnicodeError):
+        raise VoiceoverError(422, "voiceover_invalid_text",
+                             "Provide valid JSON with text, mode, voice, and style.") from None
+    try:
+        result = await app.state.http.post(
+            core_origin() + "/api/voiceover/render",
+            headers={"Authorization": "Bearer " + configured("CORE_TOKEN")},
+            json=data.model_dump(), timeout=130)
+    except (HTTPException, httpx.RequestError):
+        raise VoiceoverError(503, "voiceover_core_unavailable",
+                             "REIGN Core is unavailable for voiceover.") from None
+    if result.status_code >= 400:
+        try:
+            code = result.json().get("code")
+        except (ValueError, AttributeError):
+            code = None
+        if code in VOICEOVER_CORE_ERRORS:
+            status_code = result.status_code if result.status_code in {413, 422, 502, 503, 504} else 502
+            messages = {
+                "voiceover_invalid_options": "Choose a supported mode, voice, and style.",
+                "voiceover_invalid_text": "Text does not fit the selected mode.",
+                "voiceover_timeout": "Voiceover generation timed out.",
+                "voiceover_audio_too_large": "Generated audio exceeds the service size limit.",
+                "voiceover_invalid_audio": "Voice service returned invalid audio.",
+                "voiceover_silent_audio": "Voice service returned silent audio.",
+                "voiceover_incomplete": "Voice service did not finish the voiceover.",
+                "voiceover_transcript_mismatch": "Spoken transcript did not match the supplied script.",
+                "voiceover_provider_protocol": "Realtime voice returned an unexpected session response.",
+                "voiceover_provider_unavailable": "Realtime voice is temporarily unavailable.",
+                "voiceover_invalid_configuration": "Voiceover service configuration needs attention."
+            }
+            raise VoiceoverError(status_code, code, messages[code]) from None
+        raise VoiceoverError(503, "voiceover_core_unavailable",
+                             "REIGN Core is unavailable for voiceover.") from None
+    try:
+        payload = result.json()
+    except (ValueError, UnicodeError):
+        raise VoiceoverError(502, "voiceover_core_unavailable",
+                             "REIGN Core returned an invalid voiceover response.") from None
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+
+
+VOICEOVER_OPENAPI = {
+    "openapi": "3.1.0",
+    "info": {
+        "title": "REIGN Voiceover API",
+        "version": "1.0.0",
+        "description": (
+            "Generate spoken audio from a supplied script. This public API does not "
+            "provide chat, browser, workspace, or other REIGN tools. No API key is "
+            "required. Render requests are limited to eight per minute per client IP "
+            "in each service process."
+        ),
+    },
+    "servers": [{"url": "/"}],
+    "paths": {
+        "/api/voiceover/capabilities": {
+            "get": {
+                "summary": "List voiceover capabilities",
+                "operationId": "getVoiceoverCapabilities",
+                "responses": {
+                    "200": {
+                        "description": "Available modes, voices, styles, model, and limits.",
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Capabilities"}}},
+                    },
+                },
+            }
+        },
+        "/api/voiceover/render": {
+            "post": {
+                "summary": "Render a scripted voiceover",
+                "operationId": "renderVoiceover",
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VoiceoverRequest"}}},
+                },
+                "responses": {
+                    "200": {
+                        "description": "WAV audio and the verified spoken transcript.",
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VoiceoverResult"}}},
+                    },
+                    "400": {"description": "Invalid request body."},
+                    "413": {"description": "Request or generated audio exceeds the size limit."},
+                    "422": {"description": "Invalid script or unsupported mode, voice, or style."},
+                    "429": {"description": "Voiceover request rate limit exceeded."},
+                    "502": {"description": "The provider returned invalid, silent, incomplete, or mismatched audio."},
+                    "503": {"description": "REIGN Core or the voice provider is unavailable."},
+                    "504": {"description": "Voiceover generation timed out."},
+                },
+            }
+        },
+    },
+    "components": {
+        "schemas": {
+            "VoiceoverRequest": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["text"],
+                "properties": {
+                    "text": {"type": "string", "minLength": 1, "maxLength": 3000,
+                             "description": "Script to speak. Preview mode is limited to 600 characters."},
+                    "mode": {"type": "string", "enum": ["preview", "voiceover"], "default": "voiceover"},
+                    "voice": {"type": "string", "enum": ["marin", "cedar", "coral", "ash", "verse", "sage"], "default": "marin"},
+                    "style": {"type": "string", "enum": ["natural", "documentary", "technical", "energetic"], "default": "natural"},
+                },
+            },
+            "VoiceoverResult": {
+                "type": "object",
+                "required": ["mode", "voice", "style", "model", "ai_generated", "format",
+                             "sample_rate", "channels", "duration_seconds", "transcript", "sha256", "audio_base64"],
+                "properties": {
+                    "mode": {"type": "string", "enum": ["preview", "voiceover"]},
+                    "voice": {"type": "string"},
+                    "style": {"type": "string"},
+                    "model": {"type": "string"},
+                    "ai_generated": {"type": "boolean", "const": True},
+                    "format": {"type": "string", "const": "wav"},
+                    "sample_rate": {"type": "integer", "const": 24000},
+                    "channels": {"type": "integer", "const": 1},
+                   …1 tokens truncated…duration_seconds": {"type": "number", "minimum": 0},
+                    "transcript": {"type": "string"},
+                    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                    "audio_base64": {"type": "string", "contentEncoding": "base64", "contentMediaType": "audio/wav"},
+                },
+            },
+            "Capabilities": {
+                "type": "object",
+                "required": ["service", "provider", "model", "modes", "voices", "styles", "formats",
+                             "max_characters", "ai_voice_disclosure_required"],
                 "properties": {
                     "service": {"type": "string"},
                     "provider": {"type": "string"},
@@ -1113,11 +1455,4 @@ async def avatar_scope(request: Request, call_next):
             # control, node administration and external computer credentials.
             if path.startswith("/api/genesis/policies") and request.method not in {"GET", "HEAD"}:
                 permitted = False
-            if path in {"/", "/api/me"}:
-                return await call_next(request)
-            console_allowed = (session.identity.role == "employee"
-                               and getattr(request.state, "console_access", False) and permitted)
-            if not (team_allowed or catalog_allowed or console_allowed):
-                return JSONResponse({"detail": "Owner access required"}, status_code=403,
-                                    headers={"Cache-Control": "no-store"})
-    return await call_next(request)
+            if path in {
