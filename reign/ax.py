@@ -735,10 +735,7 @@ async def agent(request: Request):
 
 
 @app.get("/api/voice")
-async deWarning: truncated output (original token count: 4001)
-Total output lines: 350
-
-f voice_status(request: Request):
+async def voice_status(request: Request):
     user(request)
     return JSONResponse((await core("GET", "/api/voice", voice_errors=True)).json(),
                         headers={"Cache-Control": "no-store"})
@@ -890,7 +887,7 @@ VOICEOVER_OPENAPI = {
                     "format": {"type": "string", "const": "wav"},
                     "sample_rate": {"type": "integer", "const": 24000},
                     "channels": {"type": "integer", "const": 1},
-                   …1 tokens truncated…duration_seconds": {"type": "number", "minimum": 0},
+                    "duration_seconds": {"type": "number", "minimum": 0},
                     "transcript": {"type": "string"},
                     "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
                     "audio_base64": {"type": "string", "contentEncoding": "base64", "contentMediaType": "audio/wav"},
@@ -1455,4 +1452,6 @@ async def avatar_scope(request: Request, call_next):
             # control, node administration and external computer credentials.
             if path.startswith("/api/genesis/policies") and request.method not in {"GET", "HEAD"}:
                 permitted = False
-            if path in {
+            if path in {"/", "/api/me"}:
+                return await call_next(request)
+            console_allowed = (se
