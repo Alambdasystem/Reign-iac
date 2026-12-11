@@ -126,12 +126,17 @@ def _node_manager_accounts():
     return _parse_accounts("AX_NODE_MANAGER_USERS_JSON")
 
 
+def _owner_accounts():
+    return _parse_accounts("AX_OWNER_USERS_JSON")
+
+
 def _named_accounts():
     avatars = _accounts()
     node_managers = _node_manager_accounts()
-    if avatars.keys() & node_managers.keys():
+    owners = _owner_accounts()
+    if avatars.keys() & node_managers.keys() or avatars.keys() & owners.keys() or node_managers.keys() & owners.keys():
         raise AuthConfigurationError()
-    return {**avatars, **node_managers}
+    return {**avatars, **node_managers, **owners}
 
 
 @dataclass(frozen=True)
@@ -162,18 +167,24 @@ def reserved_username(username):
 
 def identity_for(username, role):
     """Resolve current configuration, so removal/rotation invalidates sessions."""
-    if role == "owner" and username == "admin":
-        password = os.environ.get("AX_ADMIN_PASSWORD", "")
-        if len(password) < 32:
-            raise AuthConfigurationError()
-        revision = hashlib.sha256(password.encode("utf-8")).hexdigest()
-        return Identity("admin", "Owner", "owner", revision)
+    if role == "owner":
+        if username == "admin":
+            password = os.environ.get("AX_ADMIN_PASSWORD", "")
+            if len(password) < 32:
+                raise AuthConfigurationError()
+            revision = hashlib.sha256(password.encode("utf-8")).hexdigest()
+            return Identity("admin", "Owner", "owner", revision)
+        account = _owner_accounts().get(username)
+        if account is None:
+            raise InvalidSession()
+        revision = hashlib.sha256(account["password_hash"].encode("ascii")).hexdigest()
+        return Identity(username, account["display_name"].strip(), "owner", revision)
     if role not in {"avatar", "node_manager"}:
         raise InvalidSession()
     accounts = _named_accounts()
     account = accounts.get(username)
-    if account is not None and ((role == "avatar" and username in _node_manager_accounts())
-                               or (role == "node_manager" and username in _accounts())):
+    if account is not None and ((role == "avatar" and (username in _node_manager_accounts() or username in _owner_accounts()))
+                               or (role == "node_manager" and (username in _accounts() or username in _owner_accounts()))):
         raise AuthConfigurationError()
     if account is None:
         raise InvalidSession()
@@ -203,7 +214,8 @@ def authenticate(username, password):
     # Keep the revision of the exact verifier checked above. The HTTP handler
     # compares it with current configuration after the KDF finishes.
     revision = hashlib.sha256(account["password_hash"].encode("ascii")).hexdigest()
-    role = "node_manager" if username in _node_manager_accounts() else "avatar"
+    role = ("owner" if username in _owner_accounts() else
+            "node_manager" if username in _node_manager_accounts() else "avatar")
     return Identity(username, account["display_name"].strip(), role, revision)
 
 

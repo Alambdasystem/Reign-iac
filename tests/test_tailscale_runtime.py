@@ -32,6 +32,15 @@ class ConfigurationTests(unittest.TestCase):
             with self.assertRaises(runtime.TailscaleError):
                 runtime.enabled()
 
+    def test_incoming_shield_defaults_on_and_accepts_explicit_off(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(runtime.shields_up())
+        with patch.dict(os.environ, {runtime.SHIELDS_ENV: "0"}, clear=True):
+            self.assertFalse(runtime.shields_up())
+        with patch.dict(os.environ, {runtime.SHIELDS_ENV: "maybe"}, clear=True):
+            with self.assertRaises(runtime.TailscaleError):
+                runtime.shields_up()
+
     def test_disabled_entrypoint_keeps_exec_and_strips_auth_key(self):
         account = pwd.getpwuid(os.geteuid())
         with patch.dict(os.environ, {runtime.AUTH_ENV: FIXTURE_KEY,
@@ -272,7 +281,8 @@ class ProcessTests(unittest.TestCase):
         file.chmod(0o700)
         return file
 
-    def _start(self, mode="enroll", app_mode="success", auth=True, shutdown_timeout=0.2):
+    def _start(self, mode="enroll", app_mode="success", auth=True, shutdown_timeout=0.2,
+               shields_up=True):
         common = "import json,os,pathlib,signal,sys,time\n"
         common += "root=pathlib.Path(" + repr(str(self.root)) + ")\n"
         common += "mode=" + repr(mode) + "\n"
@@ -384,6 +394,7 @@ raise SystemExit(code)
             "REIGN_TAILSCALE_HOSTNAME": "render-test-client",
             "REIGN_TAILSCALE_TAGS": "tag:render-test",
             "OPENAI_API_KEY": "fixture-provider-key-must-not-enter-daemon",
+            runtime.SHIELDS_ENV: "1" if shields_up else "0",
         })
         environment.pop(runtime.AUTH_ENV, None)
         if auth is not False:
@@ -442,6 +453,12 @@ raise SystemExit(code)
         self._finished(process, 0)
         self.assertFalse(any(call[0] == "up" for call in self._calls()))
         self.assertFalse((self.root / "auth.observed").exists())
+
+    def test_scoped_core_can_accept_acl_filtered_tailnet_pings(self):
+        process = self._start(mode="running", auth=False, shields_up=False)
+        self._finished(process, 0)
+        prefs = next(call for call in self._calls() if call[0] == "set")
+        self.assertIn("--shields-up=false", prefs)
 
     def test_empty_key_reuses_running_identity_without_enrollment(self):
         process = self._start(mode="running", auth="")

@@ -161,6 +161,19 @@ That requires both network access and the tailnet's SSH policy. Tailscale SSH
 server support and tagged-source restrictions differ from ordinary OpenSSH;
 do not substitute it automatically or retag user-owned PCs without review.
 
+## Testing Node 1 connectivity grant
+
+The Core Tailscale client normally uses `--shields-up=true`, which rejects all
+incoming tailnet connections, including pings. For the isolated worker probe,
+Core may use `REIGN_TAILSCALE_SHIELDS_UP=0` only when the tailnet policy grants
+`tag:reign-render-test` to `tag:reign-render-core` for ICMP only. The worker
+keeps `REIGN_TAILSCALE_SHIELDS_UP=1`; no service port, SSH, subnet route or
+exit-node access is granted. This setting changes reachability only for traffic
+that the tailnet ACL already permits. Verify the actual Tailscale policy before
+promoting this setting. The worker's fixed test-job control path still uses
+per-node-authenticated HTTPS to AX; this does not expose Core's API over the
+tailnet.
+
 Acceptance requires: the intended node appears online in the intended tailnet;
 a read-only SSH command returns the expected backend identity; Core and its
 authenticated application dependencies are healthy; and a restart preserves

@@ -114,6 +114,10 @@ services:
     value: render-reign-core
   - key: REIGN_TAILSCALE_TAGS
     value: tag:reign-render-core
+  # Permit only the grants declared in the verified tailnet policy. The
+  # current test-node grant allows ICMP only; the Core app is not exposed.
+  - key: REIGN_TAILSCALE_SHIELDS_UP
+    value: '0'
   - key: REIGN_TAILSCALE_AUTHKEY
     sync: false
   # Enable the diagnostic only after verifying the backend and tailnet grant.
@@ -170,6 +174,8 @@ services:
     value: testing-node-1
   - key: REIGN_TAILSCALE_TAGS
     value: tag:reign-render-test
+  - key: REIGN_TAILSCALE_SHIELDS_UP
+    value: '1'
   # Set these through Render secrets after the Tailscale device and node are enrolled.
   - key: REIGN_TAILSCALE_AUTHKEY
     sync: false
@@ -207,6 +213,8 @@ services:
   - key: AX_AVATAR_USERS_JSON
     sync: false
   - key: AX_NODE_MANAGER_USERS_JSON
+    sync: false
+  - key: AX_OWNER_USERS_JSON
     sync: false
   - key: AX_PUBLIC_ORIGIN
     fromService:

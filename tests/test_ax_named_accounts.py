@@ -43,9 +43,11 @@ class NamedAccountTests(unittest.TestCase):
         cls.verifier = ax_auth.hash_password(PASSWORD)
         cls.rotated_verifier = ax_auth.hash_password("different-synthetic-avatar-password")
         cls.node_manager_verifier = ax_auth.hash_password("synthetic-node-manager-password-for-tests")
+        cls.owner_user_verifier = ax_auth.hash_password("synthetic-secondary-owner-password-for-tests")
 
     def setUp(self):
-        self.env = patch.dict(os.environ, {**SETTINGS, "AX_AVATAR_USERS_JSON": account_config(self.verifier)})
+        self.env = patch.dict(os.environ, {**SETTINGS, "AX_AVATAR_USERS_JSON": account_config(self.verifier),
+                                           "AX_OWNER_USERS_JSON": "{}"})
         self.env.start()
         self.addCleanup(self.env.stop)
         ax.openstl.pending.clear()
@@ -382,6 +384,42 @@ class NamedAccountTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/nodes").status_code, 401)
             os.environ["AX_NODE_MANAGER_USERS_JSON"] = node_config(self.rotated_verifier)
             self.assertEqual(self.client.get("/api/nodes").status_code, 401)
+
+    def test_named_owner_has_full_admin_scope_and_training_rewards_pages(self):
+        owner_json = json.dumps({"node-admin": {
+            "display_name": "REIGN System Admin", "password_hash": self.owner_user_verifier}})
+        with patch.dict(os.environ, {"AX_OWNER_USERS_JSON": owner_json}):
+            response = self.client.post("/login", json={
+                "username": "node-admin", "password": "synthetic-secondary-owner-password-for-tests"})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["role"], "owner")
+            self.assertEqual(response.json()["landing_path"], "/")
+            self.assertEqual(self.client.get("/api/me").json()["display_name"], "REIGN System Admin")
+            self.assertEqual(self.client.get("/training").status_code, 200)
+            self.assertEqual(self.client.get("/rewards").status_code, 200)
+
+            async def fake_core(method, path, data=None):
+                if path == "/api/node-rewards":
+                    return httpx.Response(200, json={"unit": "node-credit", "cash_value": None,
+                                                     "payouts_enabled": False, "balances": [], "entries": []})
+                if path == "/api/node-jobs":
+                    return httpx.Response(200, json={"jobs": [], "arbitrary_dispatch_enabled": False,
+                                                     "training_dispatch_enabled": False})
+                raise AssertionError(f"unexpected Core path {path}")
+
+            with patch.object(ax, "core", side_effect=fake_core):
+                self.assertFalse(self.client.get("/api/node-rewards").json()["payouts_enabled"])
+                self.assertFalse(self.client.get("/api/node-jobs").json()["training_dispatch_enabled"])
+
+            os.environ["AX_OWNER_USERS_JSON"] = "{}"
+            self.assertEqual(self.client.get("/api/me").status_code, 401)
+
+    def test_owner_accounts_cannot_overlap_other_named_roles(self):
+        conflict = json.dumps({"mayur": {"display_name": "Other", "password_hash": self.owner_user_verifier}})
+        with patch.dict(os.environ, {"AX_OWNER_USERS_JSON": conflict}):
+            response = self.client.post("/login", json={"username": "mayur", "password": PASSWORD})
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json(), {"detail": "Authentication unavailable"})
 
     def test_configuration_rejects_role_escalation_and_unsafe_verifiers(self):
         invalid = [account_config(self.verifier, role="owner"),

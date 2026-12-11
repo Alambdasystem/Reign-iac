@@ -1,13 +1,17 @@
-# Testing Node 1: connectivity-only rollout
+# Testing Node 1: secured connectivity and smoke-job rollout
 
 This service is a first distributed-node smoke test. It enrolls in the existing
 Node Manager, stores a separate Tailscale identity on its own persistent Render
 disk, checks reachability to `render-reign-core`, and sends an authenticated
 heartbeat through the HTTPS AX endpoint.
 
-It does **not** receive or execute inference, training, browser, or arbitrary
-jobs. Node Manager dispatch remains disabled. No wallet, token, payout, or
-cryptocurrency transaction is part of this test.
+It can receive only a fixed `connectivity-smoke` test job. The worker performs
+the real Tailscale peer ping and authenticated HTTPS heartbeat, then reports
+whether both checks passed with the bounded challenge. It does **not** execute inference,
+training, browser, shell or arbitrary jobs. Capability-based dispatch remains
+disabled. One successful smoke job adds one non-cash `node-credit` to the local
+ledger; no wallet, token, payout, or cryptocurrency transaction is part of this
+pilot.
 
 ## Rollout sequence
 
@@ -29,9 +33,12 @@ cryptocurrency transaction is part of this test.
    access grant is ICMP reachability to `tag:reign-render-core` for the bounded
    ping check. Do not reuse `tag:reign-render-core`, which currently grants
    access to selected Windows SSH endpoints.
-6. Verify the worker reports both `tailnet_peer: ok` and `heartbeat: ok`;
-   confirm the Node Manager lists it online and `dispatch_enabled: false`.
-   Restart the worker and verify the same Tailscale identity reconnects and its
+6. Verify the worker reports `tailnet_peer: ok` and `heartbeat: ok`; confirm
+   the Node Manager lists it online while arbitrary dispatch remains disabled.
+7. Queue one Connectivity test from Node Manager. Confirm the worker claims it,
+   returns the matching challenge, the job completes, and exactly one node-credit
+   appears on the Rewards page.
+8. Restart the worker and verify the same Tailscale identity reconnects and its
    heartbeat resumes. Disable the registry entry or suspend the Render worker
    to stop the test.
 
@@ -46,13 +53,21 @@ cryptocurrency transaction is part of this test.
 - `REIGN_TAILSCALE_ENABLED=1`
 - `REIGN_TAILSCALE_HOSTNAME=testing-node-1`
 - `REIGN_TAILSCALE_TAGS=tag:reign-render-test`
+- `REIGN_TAILSCALE_SHIELDS_UP=1` on the worker; inbound worker connections stay blocked.
 - `REIGN_TAILSCALE_AUTHKEY`: tagged, short-lived, one-use key stored only in
   Render's secret environment.
 
 The agent uses Tailscale userspace networking and keeps SSH, subnet routes, exit
-node, web client, and incoming service listeners disabled. Its heartbeat uses
-HTTPS and sends only the connectivity probe inventory. Logs contain status, not
-credentials or node tokens.
+node, web client, and incoming service listeners disabled. The heartbeat and
+fixed test-job control messages use the AX HTTPS origin with the node-specific
+credential. Tailscale is independently checked for peer reachability; the Core
+peer accepts only traffic allowed by the tailnet ACL (currently ICMP from the
+test-node tag), and does not expose its API over Tailscale. Logs contain status,
+not credentials or node tokens.
+
+The Training page is currently a read-only readiness view. Fine-tuning is not
+enabled. Node credits have no cash value; payouts, wallet custody and token
+settlement are not implemented.
 
 ## Cost
 

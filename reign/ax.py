@@ -397,6 +397,20 @@ async def node_console(request: Request):
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
+@app.get("/training")
+async def training_console(request: Request):
+    owner_user(request)
+    return FileResponse(ASSETS / "training.html", headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/rewards")
+async def rewards_console(request: Request):
+    owner_user(request)
+    return FileResponse(ASSETS / "rewards.html", headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
 @app.get("/healthz")
 async def health():
     return {"status": "ok"}
@@ -1297,6 +1311,78 @@ async def node_disable(node_id: str, request: Request):
     return JSONResponse(result.json(), headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/nodes/{node_id}/token/rotate")
+async def node_token_rotate(node_id: str, request: Request):
+    csrf(request)
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", node_id):
+        raise HTTPException(422, "Invalid node ID")
+    result = await core("POST", f"/api/nodes/{node_id}/token/rotate")
+    return JSONResponse(result.json(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/node-jobs")
+async def node_jobs(request: Request):
+    user(request)
+    return JSONResponse((await core("GET", "/api/node-jobs")).json(),
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/nodes/{node_id}/jobs/test")
+async def node_test_job_create(node_id: str, request: Request):
+    csrf(request)
+    result = await core("POST", f"/api/nodes/{node_id}/jobs/test", {})
+    return JSONResponse(result.json(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/nodes/{node_id}/jobs/next")
+async def node_test_job_next(node_id: str, request: Request):
+    token = request.headers.get("x-node-token", "")
+    if not re.fullmatch(r"[a-f0-9]{64}", token):
+        raise HTTPException(401, "Node authentication denied")
+    try:
+        upstream = await app.state.http.get(
+            core_origin() + f"/api/nodes/{node_id}/jobs/next",
+            headers={"x-node-token": token}, follow_redirects=False, timeout=8)
+    except httpx.RequestError:
+        raise HTTPException(503, "Node jobs unavailable") from None
+    if upstream.status_code in (401, 403):
+        raise HTTPException(401, "Node authentication denied")
+    if upstream.status_code != 200:
+        raise HTTPException(503, "Node jobs unavailable")
+    return JSONResponse(upstream.json(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/nodes/{node_id}/jobs/{job_id}/result")
+async def node_test_job_result(node_id: str, job_id: str, request: Request):
+    from reign.distributed_nodes import test_result_body
+    token = request.headers.get("x-node-token", "")
+    if not re.fullmatch(r"[a-f0-9]{64}", token):
+        raise HTTPException(401, "Node authentication denied")
+    try:
+        body = await test_result_body(request)
+    except ValueError:
+        raise HTTPException(422, "Invalid test result") from None
+    try:
+        upstream = await app.state.http.post(
+            core_origin() + f"/api/nodes/{node_id}/jobs/{job_id}/result",
+            headers={"x-node-token": token}, json=body,
+            follow_redirects=False, timeout=8)
+    except httpx.RequestError:
+        raise HTTPException(503, "Node jobs unavailable") from None
+    if upstream.status_code in (401, 403):
+        raise HTTPException(401, "Node authentication denied")
+    if upstream.status_code != 200:
+        raise HTTPException(503, "Node jobs unavailable")
+    return JSONResponse(upstream.json(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/node-rewards")
+async def node_rewards(request: Request):
+    owner_user(request)
+    return JSONResponse((await core("GET", "/api/node-rewards")).json(),
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.delete("/api/chat/{tid}")
 async def chat_delete(tid: str, request: Request):
     csrf(request)
@@ -1333,8 +1419,11 @@ async def avatar_scope(request: Request, call_next):
                 node_route = (
                     (path == "/nodes" and node_read)
                     or (path == "/api/nodes" and node_read)
+                    or (path == "/api/node-jobs" and node_read)
                     or (path.startswith("/api/nodes/route-preview/") and node_read)
                     or (path == "/api/nodes/enroll" and request.method == "POST")
+                    or (re.fullmatch(r"/api/nodes/[a-z][a-z0-9-]{1,62}/jobs/test", path)
+                        and request.method == "POST")
                     or (re.fullmatch(r"/api/nodes/[a-z][a-z0-9-]{1,62}/disable", path)
                         and request.method == "POST")
                 )

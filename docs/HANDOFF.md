@@ -584,3 +584,22 @@ No Render services or live database objects were changed during this recovery.
 Live configuration remains blocked on GitHub deployment secrets,
 a verified locked HTTP state backend and cost approval.
 The hosted DB connector cannot reach the private database.
+## Distributed node pilot follow-up (2026-12-11)
+
+The node pilot now adds one constrained connectivity job to the existing
+Node Manager. An online node can receive a one-time Tailscale peer ping plus
+authenticated HTTPS heartbeat test; no shell, arbitrary code, model inference,
+or fine-tuning jobs are dispatched. Successful tests issue one auditable
+`node-credit` in a non-cash SQLite ledger on Core's existing protected disk.
+Owner-only Training and Node Rewards pages expose readiness and that ledger.
+No wallet, payout or cryptocurrency transfer is enabled.
+
+AX supports a separately configured full-owner account through
+`AX_OWNER_USERS_JSON`; its password verifier must remain in Render secrets.
+The existing owner password login remains available. The Render worker's
+heartbeat currently needs its actual enrollment token. The next rollout uses
+the existing Blueprint and its manual digest promotion gate, then verifies
+Core's ACL-limited inbound ICMP probe, worker heartbeat, queued job receipt and
+non-cash credit before calling the node healthy. The AX HTTPS API remains the
+job and heartbeat control channel; the Tailscale link carries only the scoped
+peer probe.

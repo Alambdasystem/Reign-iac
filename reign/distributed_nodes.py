@@ -1,8 +1,8 @@
-"""Restricted distributed-node inventory, heartbeat authentication and routing preview.
+"""Restricted node inventory, fixed smoke jobs and non-cash test credits.
 
-Single-admin REIGN pilot only. The registered nodes are metadata, NOT live
-agents, provider adapters, remote shell endpoints or dispatch authorities.
-No cloud provisioning or tool execution is performed by this module.
+Registered nodes are not live agents, provider adapters, shell endpoints or
+capability-dispatch authorities. The only job is a bounded connectivity nonce
+check; no cloud provisioning, model or training work is performed here.
 """
 from __future__ import annotations
 
@@ -84,6 +84,24 @@ async def heartbeat_body(request):
     return payload["apps"]
 
 
+async def test_result_body(request):
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 1024:
+            raise ValueError("Oversized node test result")
+        body.extend(chunk)
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeError, RecursionError):
+        raise ValueError("Invalid node test result") from None
+    if (not isinstance(payload, dict) or set(payload) != {"challenge", "passed"}
+            or type(payload["challenge"]) is not str
+            or not re.fullmatch(r"[a-f0-9]{32}", payload["challenge"])
+            or type(payload["passed"]) is not bool):
+        raise ValueError("Invalid node test result")
+    return payload
+
+
 class NodeRegistry:
     def __init__(self, path: str, *, clock=None):
         self.path = path
@@ -102,6 +120,27 @@ class NodeRegistry:
 
             db.execute("""CREATE TABLE IF NOT EXISTS node_apps (
                 node_id TEXT PRIMARY KEY, inventory TEXT NOT NULL, reported_at INTEGER NOT NULL
+            )""")
+
+            db.execute("""CREATE TABLE IF NOT EXISTS node_jobs (
+                job_id TEXT PRIMARY KEY,
+                node_id TEXT NOT NULL REFERENCES nodes(node_id),
+                job_type TEXT NOT NULL CHECK(job_type = 'connectivity-smoke'),
+                status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed')),
+                challenge TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                lease_until INTEGER,
+                completed_at INTEGER,
+                passed INTEGER
+            )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS node_jobs_dispatch
+                ON node_jobs(node_id,status,created_at)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS node_reward_ledger (
+                entry_id TEXT PRIMARY KEY,
+                node_id TEXT NOT NULL REFERENCES nodes(node_id),
+                job_id TEXT NOT NULL UNIQUE REFERENCES node_jobs(job_id),
+                credits INTEGER NOT NULL CHECK(credits > 0),
+                created_at INTEGER NOT NULL
             )""")
 
     @classmethod
@@ -132,6 +171,7 @@ class NodeRegistry:
                 raise RuntimeError("Concurrent registry initialization") from None
         db = sqlite3.connect(self.path, timeout=5)
         db.execute("PRAGMA busy_timeout=5000")
+        db.execute("PRAGMA foreign_keys=ON")
         return db
 
     def _now(self) -> int:
@@ -190,6 +230,23 @@ class NodeRegistry:
             db.execute("UPDATE nodes SET last_seen=? WHERE node_id=?", (seen, node_id))
         return {"node_id": node_id, "accepted": True, "inventory_updated": apps is not None, "dispatch_enabled": False}
 
+    def rotate_token(self, node_id: str) -> dict:
+        """Replace a node credential and reveal the replacement only once."""
+        node_id = _id(node_id)
+        token = secrets.token_hex(32)
+        digest = self._digest(token)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute(
+                "UPDATE nodes SET token_hash=?,last_seen=NULL WHERE node_id=? AND enabled=1",
+                (digest, node_id),
+            )
+            if not updated.rowcount:
+                raise NodeDenied("Node credential rotation denied")
+            db.execute("DELETE FROM node_apps WHERE node_id=?", (node_id,))
+        return {"node_id": node_id, "enrollment_token": token,
+                "status": "awaiting_heartbeat", "dispatch_enabled": False}
+
     def list_nodes(self) -> list[dict]:
         now = self._now()
         with closing(self._connect()) as db:
@@ -229,3 +286,111 @@ class NodeRegistry:
             if not changed.rowcount:
                 raise NodeDenied("Node not found")
         return {"node_id": node_id, "status": "disabled", "dispatch_enabled": False}
+
+    def create_connectivity_job(self, node_id: str) -> dict:
+        """Queue one fixed, non-executing probe for a currently healthy node."""
+        node_id = _id(node_id)
+        now = self._now()
+        job_id, challenge = secrets.token_hex(16), secrets.token_hex(16)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            node = db.execute("SELECT enabled,last_seen FROM nodes WHERE node_id=?", (node_id,)).fetchone()
+            if node is None or not node[0] or node[1] is None or not 0 <= now - node[1] <= HEARTBEAT_TTL_SECONDS:
+                raise NodeDenied("Node is not healthy")
+            pending = db.execute(
+                "SELECT 1 FROM node_jobs WHERE node_id=? AND status IN ('queued','running') LIMIT 1",
+                (node_id,),
+            ).fetchone()
+            if pending:
+                raise NodeDenied("A node test is already pending")
+            db.execute("INSERT INTO node_jobs VALUES (?,?, 'connectivity-smoke','queued',?,?,NULL,NULL,NULL)",
+                       (job_id, node_id, challenge, now))
+        return {"job_id": job_id, "node_id": node_id, "job_type": "connectivity-smoke",
+                "status": "queued", "credits_on_success": 1, "reward_unit": "node-credit"}
+
+    def _authorized_node(self, db, node_id: str, token: str):
+        digest = self._digest(token)
+        row = db.execute("SELECT token_hash,enabled FROM nodes WHERE node_id=?", (node_id,)).fetchone()
+        if row is None or not row[1] or not secrets.compare_digest(digest, row[0]):
+            raise NodeDenied("Node authentication denied")
+
+    def claim_next_job(self, node_id: str, token: str):
+        node_id = _id(node_id)
+        now = self._now()
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._authorized_node(db, node_id, token)
+            db.execute("UPDATE node_jobs SET status='queued',lease_until=NULL WHERE node_id=? AND status='running' AND lease_until<=?",
+                       (node_id, now))
+            row = db.execute(
+                "SELECT job_id,job_type,challenge FROM node_jobs WHERE node_id=? AND status='queued' ORDER BY created_at LIMIT 1",
+                (node_id,),
+            ).fetchone()
+            if row is None:
+                return {"job": None, "test_job_dispatch_enabled": True}
+            lease_until = now + 120
+            db.execute("UPDATE node_jobs SET status='running',lease_until=? WHERE job_id=? AND status='queued'",
+                       (lease_until, row[0]))
+        return {"job": {"job_id": row[0], "job_type": row[1], "challenge": row[2]},
+                "test_job_dispatch_enabled": True}
+
+    def complete_connectivity_job(self, node_id: str, token: str, job_id: str,
+                                  challenge: str, passed: bool) -> dict:
+        node_id = _id(node_id)
+        if (type(job_id) is not str or not re.fullmatch(r"[a-f0-9]{32}", job_id)
+                or type(challenge) is not str or not re.fullmatch(r"[a-f0-9]{32}", challenge)
+                or type(passed) is not bool):
+            raise ValueError("Invalid test result")
+        now = self._now()
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._authorized_node(db, node_id, token)
+            row = db.execute(
+                "SELECT status,challenge,passed FROM node_jobs WHERE job_id=? AND node_id=?",
+                (job_id, node_id),
+            ).fetchone()
+            if row is None or not secrets.compare_digest(challenge, row[1]):
+                raise NodeDenied("Job result rejected")
+            if row[0] in {"succeeded", "failed"}:
+                if row[2] != int(passed):
+                    raise NodeDenied("Conflicting job result")
+                credits = db.execute("SELECT credits FROM node_reward_ledger WHERE job_id=?", (job_id,)).fetchone()
+                return {"job_id": job_id, "status": row[0], "credits_awarded": credits[0] if credits else 0,
+                        "reward_unit": "node-credit"}
+            if row[0] != "running":
+                raise NodeDenied("Job result rejected")
+            status = "succeeded" if passed else "failed"
+            db.execute("UPDATE node_jobs SET status=?,completed_at=?,passed=?,lease_until=NULL WHERE job_id=?",
+                       (status, now, int(passed), job_id))
+            credits = 1 if passed else 0
+            if credits:
+                db.execute("INSERT INTO node_reward_ledger VALUES (?,?,?,?,?)",
+                           (secrets.token_hex(16), node_id, job_id, credits, now))
+        return {"job_id": job_id, "status": status, "credits_awarded": credits,
+                "reward_unit": "node-credit"}
+
+    def list_jobs(self) -> list[dict]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT j.job_id,j.node_id,j.job_type,j.status,j.created_at,j.completed_at,r.credits "
+                "FROM node_jobs j LEFT JOIN node_reward_ledger r ON r.job_id=j.job_id "
+                "ORDER BY j.created_at DESC LIMIT 100"
+            ).fetchall()
+        return [{"job_id": row[0], "node_id": row[1], "job_type": row[2], "status": row[3],
+                 "created_at": row[4], "completed_at": row[5], "credits_awarded": row[6] or 0,
+                 "reward_unit": "node-credit"} for row in rows]
+
+    def list_rewards(self) -> dict:
+        with closing(self._connect()) as db:
+            balances = db.execute(
+                "SELECT n.node_id,n.label,COALESCE(SUM(r.credits),0) FROM nodes n "
+                "LEFT JOIN node_reward_ledger r ON r.node_id=n.node_id GROUP BY n.node_id,n.label ORDER BY n.node_id"
+            ).fetchall()
+            entries = db.execute(
+                "SELECT entry_id,node_id,job_id,credits,created_at FROM node_reward_ledger "
+                "ORDER BY created_at DESC LIMIT 100"
+            ).fetchall()
+        return {"unit": "node-credit", "cash_value": None, "payouts_enabled": False,
+                "balances": [{"node_id": row[0], "label": row[1], "credits": row[2]} for row in balances],
+                "entries": [{"entry_id": row[0], "node_id": row[1], "job_id": row[2],
+                             "credits": row[3], "created_at": row[4]} for row in entries]}

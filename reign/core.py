@@ -797,9 +797,9 @@ async def genesis_policy_audit(policy_id: str):
 
 
 
-# Node inventory and routing previews only. The node heartbeat uses a
-# separate random token, not the administrator's CORE_TOKEN. This module
-# cannot provision, launch, invoke or dispatch a node.
+# Node inventory plus a fixed self-test job. The node heartbeat uses a
+# separate random token, not the administrator's CORE_TOKEN. No arbitrary
+# commands, inference payloads, training data or provider work is dispatched.
 class NodeEnrollRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     node_id: str = Field(min_length=2, max_length=63)
@@ -817,7 +817,8 @@ def node_registry():
 
 @app.get("/api/nodes", dependencies=[Depends(authorize)])
 async def nodes_list():
-    return {"nodes": node_registry().list_nodes(), "dispatch_enabled": False}
+    return {"nodes": node_registry().list_nodes(), "dispatch_enabled": False,
+            "test_job_dispatch_enabled": True}
 
 
 @app.post("/api/nodes/enroll", dependencies=[Depends(authorize)])
@@ -827,6 +828,17 @@ async def nodes_enroll(data: NodeEnrollRequest):
         return node_registry().enroll(**data.model_dump())
     except (NodeDenied, ValueError):
         raise HTTPException(422, "Node enrollment rejected") from None
+
+
+@app.post("/api/nodes/{node_id}/token/rotate", dependencies=[Depends(authorize)])
+async def node_token_rotate(node_id: str):
+    from reign.distributed_nodes import NodeDenied
+    try:
+        return node_registry().rotate_token(node_id)
+    except NodeDenied:
+        raise HTTPException(404, "Node credential rotation denied") from None
+    except ValueError:
+        raise HTTPException(422, "Invalid node ID") from None
 
 
 @app.post("/api/nodes/{node_id}/heartbeat")
@@ -859,6 +871,54 @@ async def node_disable(node_id: str):
         return node_registry().disable(node_id)
     except (NodeDenied, ValueError):
         raise HTTPException(404, "Node not found") from None
+
+
+@app.get("/api/node-jobs", dependencies=[Depends(authorize)])
+async def node_jobs_list():
+    return {"jobs": node_registry().list_jobs(), "arbitrary_dispatch_enabled": False,
+            "training_dispatch_enabled": False}
+
+
+@app.post("/api/nodes/{node_id}/jobs/test", dependencies=[Depends(authorize)])
+async def node_test_job_create(node_id: str):
+    from reign.distributed_nodes import NodeDenied
+    try:
+        return node_registry().create_connectivity_job(node_id)
+    except NodeDenied:
+        raise HTTPException(409, "Connectivity test could not be queued") from None
+    except ValueError:
+        raise HTTPException(422, "Invalid node ID") from None
+
+
+@app.get("/api/nodes/{node_id}/jobs/next")
+async def node_test_job_next(node_id: str, request: Request):
+    from reign.distributed_nodes import NodeDenied
+    try:
+        token = request.headers.get("x-node-token", "")
+        return node_registry().claim_next_job(node_id, token)
+    except NodeDenied:
+        raise HTTPException(401, "Node authentication denied") from None
+    except ValueError:
+        raise HTTPException(422, "Invalid node ID") from None
+
+
+@app.post("/api/nodes/{node_id}/jobs/{job_id}/result")
+async def node_test_job_result(node_id: str, job_id: str, request: Request):
+    from reign.distributed_nodes import NodeDenied, test_result_body
+    try:
+        token = request.headers.get("x-node-token", "")
+        result = await test_result_body(request)
+        return node_registry().complete_connectivity_job(
+            node_id, token, job_id, result["challenge"], result["passed"])
+    except NodeDenied:
+        raise HTTPException(401, "Node authentication denied") from None
+    except ValueError:
+        raise HTTPException(422, "Invalid test result") from None
+
+
+@app.get("/api/node-rewards", dependencies=[Depends(authorize)])
+async def node_rewards():
+    return node_registry().list_rewards()
 
 from reign.accounts import install as install_accounts, vault_tool
 install_accounts(app, authorize)
