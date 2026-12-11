@@ -61,6 +61,47 @@ class NodeInventoryTests(unittest.TestCase):
             self.registry.heartbeat("edge-a", "")
         self.assertEqual(self.registry.list_nodes()[0]["status"], "offline")
 
+    def test_fixed_connectivity_job_completes_and_awards_one_non_cash_credit(self):
+        token = self.registry.enroll("test-node", "render", "Test", [])["enrollment_token"]
+        self.registry.heartbeat("test-node", token)
+        queued = self.registry.create_connectivity_job("test-node")
+        self.assertEqual(queued["job_type"], "connectivity-smoke")
+        self.assertEqual(queued["reward_unit"], "node-credit")
+        claim = self.registry.claim_next_job("test-node", token)
+        self.assertTrue(claim["test_job_dispatch_enabled"])
+        job = claim["job"]
+        self.assertEqual(job["job_id"], queued["job_id"])
+        self.assertIsNone(self.registry.claim_next_job("test-node", token)["job"])
+        receipt = self.registry.complete_connectivity_job(
+            "test-node", token, job["job_id"], job["challenge"], True)
+        self.assertEqual(receipt["status"], "succeeded")
+        self.assertEqual(receipt["credits_awarded"], 1)
+        repeated = self.registry.complete_connectivity_job(
+            "test-node", token, job["job_id"], job["challenge"], True)
+        self.assertEqual(repeated["credits_awarded"], 1)
+        rewards = self.registry.list_rewards()
+        self.assertFalse(rewards["payouts_enabled"])
+        self.assertIsNone(rewards["cash_value"])
+        self.assertEqual(rewards["balances"][0]["credits"], 1)
+        self.assertEqual(len(rewards["entries"]), 1)
+
+    def test_job_queue_rejects_offline_nodes_wrong_tokens_and_bad_results(self):
+        token = self.registry.enroll("test-node", "render", "Test", [])["enrollment_token"]
+        with self.assertRaises(NodeDenied):
+            self.registry.create_connectivity_job("test-node")
+        self.registry.heartbeat("test-node", token)
+        queued = self.registry.create_connectivity_job("test-node")
+        with self.assertRaises(NodeDenied):
+            self.registry.claim_next_job("test-node", "0" * 64)
+        job = self.registry.claim_next_job("test-node", token)["job"]
+        with self.assertRaises(NodeDenied):
+            self.registry.complete_connectivity_job("test-node", token, job["job_id"], "0" * 32, True)
+        with self.assertRaises(NodeDenied):
+            self.registry.create_connectivity_job("test-node")
+        self.registry.complete_connectivity_job("test-node", token, job["job_id"], job["challenge"], False)
+        self.assertEqual(self.registry.list_jobs()[0]["status"], "failed")
+        self.assertEqual(self.registry.list_rewards()["entries"], [])
+
     def test_capability_and_duplicate_rejection(self):
         with self.assertRaises(ValueError):
             self.registry.enroll("bad name", "render", "Bad", [])
@@ -131,6 +172,19 @@ class NodeCoreAPITests(unittest.IsolatedAsyncioTestCase):
                             "/api/nodes/route-preview/browser.observe", headers=admin)
                         self.assertEqual(preview.json()["candidate_nodes"], ["worker"])
                         self.assertFalse(preview.json()["dispatch_enabled"])
+                        queued = await client.post("/api/nodes/worker/jobs/test", headers=admin)
+                        self.assertEqual(queued.status_code, 200)
+                        claimed = await client.get("/api/nodes/worker/jobs/next",
+                                                   headers={"x-node-token": secret})
+                        self.assertEqual(claimed.status_code, 200)
+                        job = claimed.json()["job"]
+                        completed = await client.post(
+                            f"/api/nodes/worker/jobs/{job['job_id']}/result",
+                            headers={"x-node-token": secret}, json={"challenge": job["challenge"], "passed": True})
+                        self.assertEqual(completed.status_code, 200)
+                        self.assertEqual(completed.json()["credits_awarded"], 1)
+                        rewards = await client.get("/api/node-rewards", headers=admin)
+                        self.assertEqual(rewards.json()["balances"][0]["credits"], 1)
                         denied = await client.post("/api/nodes/worker/disable")
                         self.assertEqual(denied.status_code, 401)
                         disabled = await client.post("/api/nodes/worker/disable", headers=admin)

@@ -68,12 +68,20 @@ role does not add multi-user data isolation to Core.
 A separate `AX_NODE_MANAGER_USERS_JSON` environment variable accepts the same
 named-user schema but grants the fixed `node_manager` role. This role lands on
 `/nodes` and is allowed only to list nodes, preview routing, enroll nodes and
-disable nodes. Every other protected route is denied by method and path at the
-AX boundary; node-device heartbeats continue to use their separate device token.
-The role has no chat, voice, Genesis, browser, vault or owner-console access.
+disable nodes, list node test jobs, and enqueue the fixed connectivity smoke job.
+Every other protected route is denied by method and path at the AX boundary;
+node-device heartbeats and test-job polling use their separate device token.
+The role has no chat, voice, Genesis, browser, vault, training, rewards or
+owner-console access.
 Remove its username from this variable to revoke active sessions immediately;
 rotate the verifier to invalidate sessions and require reauthentication. Keep
 the generated password and verifier in private Render configuration only.
+
+`AX_OWNER_USERS_JSON` accepts the same named-user schema but grants the full
+`owner` role. Provision it only for explicitly authorized administrators, and
+keep these accounts separate from Avatar Lab and node-manager accounts. Removing
+an account or rotating its verifier revokes existing sessions on the next
+request. The existing `AX_ADMIN_PASSWORD` owner login remains supported.
 
 Sessions are signed and tracked by the current AX process. Logout revokes the
 session on the server before clearing its cookies, so copying an old cookie does
@@ -93,6 +101,18 @@ such a field to an existing Blueprint does not provision its value, set the
 private value separately on the existing AX service, preserving all other
 environment variables. Promote the tested AX image through the same Blueprint;
 do not create another service or change the compute plan for member access.
+
+### Distributed node test jobs and credits
+
+The node registry supports one fixed `connectivity-smoke` job type. The worker
+reports its live Tailscale peer ping and authenticated HTTPS heartbeat with a
+bounded nonce; it does not run shell text, arbitrary code, inference or training
+data. Job claims require the node's random enrollment
+token, use a 120-second lease and are idempotent on completion. A successful
+smoke test adds one `node-credit` to the local ledger exactly once. Node credits
+are internal accounting units only: they have no cash value and there is no
+wallet, token contract or payout path. The Training page is a read-only readiness
+view; real fine-tuning remains disabled. Capability routing remains preview-only.
 
 ### Browser session recovery
 

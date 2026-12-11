@@ -23,6 +23,7 @@ RUNTIME_DIR = "/tmp/reign-tailscale"
 TAILSCALED = "/usr/local/bin/tailscaled"
 TAILSCALE = "/usr/local/bin/tailscale"
 AUTH_ENV = "REIGN_TAILSCALE_AUTHKEY"
+SHIELDS_ENV = "REIGN_TAILSCALE_SHIELDS_UP"
 STARTUP_TIMEOUT = 45.0
 COMMAND_TIMEOUT = 5.0
 SHUTDOWN_TIMEOUT = 25.0
@@ -41,6 +42,13 @@ def enabled():
     value = os.environ.get("REIGN_TAILSCALE_ENABLED", "0").lower()
     if value not in {"0", "1", "false", "true"}:
         raise TailscaleError("REIGN_TAILSCALE_ENABLED must be 0 or 1")
+    return value in {"1", "true"}
+
+
+def shields_up():
+    value = os.environ.get(SHIELDS_ENV, "1").lower()
+    if value not in {"0", "1", "false", "true"}:
+        raise TailscaleError("REIGN_TAILSCALE_SHIELDS_UP must be 0 or 1")
     return value in {"1", "true"}
 
 
@@ -144,11 +152,12 @@ def _return_code(code):
 
 
 class _Runtime:
-    def __init__(self, state_dir, hostname, tags):
+    def __init__(self, state_dir, hostname, tags, incoming_shield=True):
         self.state_dir = state_dir
         self.socket = os.path.join(RUNTIME_DIR, "tailscaled.sock")
         self.hostname = hostname
         self.tags = tags
+        self.incoming_shield = incoming_shield
         self.daemon = None
         self.app = None
         self.cli = None
@@ -249,7 +258,7 @@ class _Runtime:
         preferences = [
             "--hostname=" + self.hostname, "--accept-dns=false", "--accept-routes=false",
             "--advertise-routes=", "--advertise-exit-node=false", "--exit-node=",
-            "--shields-up=true", "--ssh=false",
+            "--shields-up=" + ("true" if self.incoming_shield else "false"), "--ssh=false",
         ]
         if state == "NeedsLogin":
             if not auth_key:
@@ -348,7 +357,7 @@ def run(command, auth_key=None):
     try:
         with _state_lock() as state_dir:
             _runtime_directory()
-            runtime = _Runtime(state_dir, hostname, tags)
+            runtime = _Runtime(state_dir, hostname, tags, shields_up())
             for signum in (signal.SIGTERM, signal.SIGINT):
                 handlers[signum] = signal.signal(signum, runtime.interrupt)
             try:
