@@ -24,7 +24,7 @@ class NodeAXTests(unittest.TestCase):
             with TestClient(app, base_url="https://ax.example.com") as client:
                 result = client.get("/nodes", follow_redirects=False)
                 self.assertEqual(result.status_code, 303)
-                self.assertEqual(result.headers["location"], "/")
+                self.assertEqual(result.headers["location"], "/?next=%2Fnodes")
                 self.assertEqual(client.get("/api/nodes").status_code, 401)
                 self.assertEqual(client.post("/api/nodes/enroll", json={}).status_code, 401)
                 self.assertEqual(client.post("/login", json={"password": "p" * 40}).status_code, 200)
@@ -37,6 +37,14 @@ class NodeAXTests(unittest.TestCase):
                 self.assertEqual(client.post("/api/nodes/enroll", json={},
                     headers={"Origin": "https://evil.example",
                              "X-CSRF-Token": client.cookies.get("ax_csrf")}).status_code, 403)
+
+    def test_training_and_rewards_deep_links_redirect_to_login(self):
+        with patch.dict(os.environ, SETTINGS):
+            with TestClient(app, base_url="https://ax.example.com") as client:
+                for path in ("/training", "/rewards"):
+                    result = client.get(path, follow_redirects=False)
+                    self.assertEqual(result.status_code, 303)
+                    self.assertEqual(result.headers["location"], f"/?next=%2F{path.lstrip('/')}")
 
     def test_authenticated_node_receives_only_fixed_test_job_routes(self):
         verifier = ax_auth.hash_password("synthetic-node-manager-password")
