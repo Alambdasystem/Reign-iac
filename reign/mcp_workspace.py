@@ -73,7 +73,25 @@ async def dispatch(name, arguments, meta):
     except (ValueError, TypeError, HTTPException):
         return error_result("Invalid tool arguments or workspace context", "invalid_tool_context", 403)
     try:
-        if name == "workspace_status":
+        if name == "reign_mail_unread":
+            from reign.mail_mcp import unread
+            result = await unread(args, meta)
+        elif name == "reign_skill_catalog":
+            from reign.skills import catalog
+            result = {"skills": catalog()}
+        elif name == "reign_skill_plan":
+            from reign.skills import workflow
+            result = workflow(args["skill"])
+        elif name == "reign_checklist_prepare":
+            from reign.skills import checklist
+            try:
+                result = {"status": "draft", "items": checklist(args["items"])}
+            except ValueError:
+                return error_result("Enter one or more valid checklist labels.", "invalid_checklist", 422)
+        elif name == "linkedin_preview_post":
+            from reign.linkedin_publishing import preview
+            result = preview(args["text"], draft_only=True)
+        elif name == "workspace_status":
             result = await backend.status()
         elif name == "browser_status":
             result = await backend.session(sid) if sid else {"status": "no_session"}

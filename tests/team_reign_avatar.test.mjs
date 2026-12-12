@@ -1,0 +1,295 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const source = fs.readFileSync(new URL('../services/ax/reign-avatar.js', import.meta.url), 'utf8')
+  .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+function harness({hold = false} = {}) {
+  let resolve, now = 1000, next = 0, images = 0;
+  const pending = new Promise(yes => { resolve = yes; });
+  const frames = new Map(), listeners = new Map(), urls = [], statuses = [];
+  const document = {hidden: false, addEventListener(name, callback) { listeners.set(name, callback); },
+    removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name); }};
+  class Image {
+    constructor() { images++; this.naturalWidth = 768; this.naturalHeight = 4096; }
+    set src(value) { urls.push(value); }
+    async decode() { if (hold) await pending; }
+  }
+  const realm = vm.createContext({Image, document, performance: {now: () => now}, setTimeout, clearTimeout,
+    requestAnimationFrame(callback) { frames.set(++next, callback); return next; },
+    cancelAnimationFrame(id) { frames.delete(id); }});
+  vm.runInContext(source, realm);
+  function create() {
+    const draws = [], ctx = {fillRect() {}, drawImage(...args) { draws.push(args); }};
+    const canvas = {width: 0, height: 0, dataset: {}, getContext: () => ctx};
+    const avatar = realm.createReignAvatar({canvas, onStatus: value => statuses.push(value)});
+    return {canvas, avatar, draws};
+  }
+  function advance(ms = 50) {
+    now += ms;
+    for (const [id, callback] of [...frames]) { frames.delete(id); callback(now); }
+  }
+  return {mouthGeometry: (w,h) => realm.mouthOverlayGeometry(w,h),
+    create, advance, frames, document, listeners, urls, statuses, resolve,
+    crispAxis: weights => realm.crispAxis(weights), get images() { return images; }};
+}
+
+test('multiple portraits share one versioned image decode without an audio or model runtime', async () => {
+  const h = harness(), first = h.create(), second = h.create();
+  assert.equal(await first.avatar.ready, true); assert.equal(await second.avatar.ready, true);
+  assert.equal(h.images, 1); assert.equal(h.urls.length, 1);
+  assert.match(h.urls[0], /portrait-atlas\.webp\?v=[a-f0-9]{64}$/);
+  assert.equal(first.canvas.dataset.ready, 'true'); assert.ok(first.draws.length > 0);
+  first.avatar.destroy(); h.advance();
+  assert.equal(second.canvas.dataset.ready, 'true'); assert.ok(second.draws.length > first.draws.length);
+  const third = h.create(); await third.avatar.ready; assert.equal(h.images, 1);
+  assert.doesNotMatch(source, /new Worker|\.onnx|new Audio|AudioContext|fetch\(/);
+  second.avatar.destroy(); third.avatar.destroy();
+});
+
+test('idle never talks and active output closes immediately on stop or interruption', async () => {
+  const h = harness(), {avatar, canvas} = h.create(); await avatar.ready;
+  avatar.setSpeechLevel(.8); h.advance();
+  assert.equal(canvas.dataset.mouth, '0.000'); assert.equal(canvas.dataset.speaking, 'false');
+  avatar.setSpeaking(true); h.advance();
+  assert.equal(canvas.dataset.mouth, '0.000', 'an inactive level must not leak into the next turn');
+  avatar.setSpeechLevel(.8); h.advance(100);
+  assert.ok(Number(canvas.dataset.mouth) > .5); assert.equal(canvas.dataset.speaking, 'true');
+  avatar.setSpeaking(false);
+  assert.equal(canvas.dataset.mouth, '0.000'); assert.equal(canvas.dataset.speaking, 'false');
+  avatar.setSpeaking(true); avatar.setSpeechLevel(.9); avatar.setExpression('warm'); h.advance(100);
+  assert.equal(canvas.dataset.expression, 'warm');
+  avatar.stop(); assert.equal(canvas.dataset.mouth, '0.000'); assert.equal(canvas.dataset.expression, 'neutral');
+  avatar.destroy(); assert.equal(canvas.width, 0); assert.equal(canvas.dataset.state, 'destroyed');
+  assert.equal(h.frames.size, 0);
+});
+
+test('page visibility pauses presentation and resumes from current speech state', async () => {
+  const h = harness(), {avatar, canvas} = h.create(); await avatar.ready;
+  avatar.setSpeaking(true); avatar.setSpeechLevel(.8); h.advance(100);
+  h.document.hidden = true; h.listeners.get('visibilitychange')();
+  assert.equal(h.frames.size, 0);
+  avatar.stop(); assert.equal(canvas.dataset.mouth, '0.000');
+  h.document.hidden = false; h.listeners.get('visibilitychange')(); h.advance(50);
+  assert.equal(canvas.dataset.speaking, 'false'); assert.equal(canvas.dataset.mouth, '0.000');
+  avatar.destroy();
+});
+
+test('destroy before decoding cannot resurrect or paint a retired canvas', async () => {
+  const h = harness({hold: true}), {avatar, canvas, draws} = h.create();
+  avatar.destroy(); h.resolve();
+  assert.equal(await avatar.ready, false); assert.equal(canvas.width, 0);
+  assert.equal(canvas.dataset.ready, 'false'); assert.equal(draws.length, 0); assert.equal(h.frames.size, 0);
+});
+
+test('verified playback separates activity from silence and blends expressions on its media clock', async () => {
+  const h = harness(), {avatar, canvas} = h.create(); await avatar.ready;
+  const state = {active: true, level: .8, expression: 'warm', clockMs: 50, cueMs: 0, expressionSource: 'response-segment', segment: 1};
+  avatar.setPlaybackState(state); h.advance(50);
+  avatar.setPlaybackState({...state, clockMs: 150}); h.advance(100);
+  assert.ok(Number(canvas.dataset.mouth) > .5);
+  const progress = canvas.dataset.expressionProgress, mouth = canvas.dataset.mouth;
+  h.advance(500);
+  assert.equal(canvas.dataset.expressionProgress, progress); assert.equal(canvas.dataset.mouth, mouth);
+  avatar.setPlaybackState({...state, level: 0, clockMs: 180}); h.advance(50);
+  assert.equal(canvas.dataset.speaking, 'true');
+  assert.ok(Number(canvas.dataset.mouth) > 0 && Number(canvas.dataset.mouth) < Number(mouth), 'silent PCM eases rather than resets a live mouth');
+  assert.equal(canvas.dataset.expressionSource, 'response-segment'); assert.equal(canvas.dataset.audioTime, '0.180');
+  avatar.destroy();
+});
+
+test('an explicit inactive neutral state clears an interrupted sentence and its model cue immediately', async () => {
+  const h = harness(), {avatar, canvas} = h.create(); await avatar.ready;
+  avatar.setPlaybackState({active: true, level: .8, expression: 'warm', clockMs: 1000, cueMs: 900, expressionSource: 'response-segment', segment: 2});
+  h.advance(50);
+  assert.equal(canvas.dataset.expression, 'warm');
+  avatar.setPlaybackState({active: false, level: 0, expression: 'neutral', segment: 0});
+  assert.equal(canvas.dataset.expression, 'neutral'); assert.equal(canvas.dataset.expressionSource, 'neutral');
+  assert.equal(canvas.dataset.mouth, '0.000'); assert.equal(canvas.dataset.speaking, 'false');
+  assert.equal(canvas.dataset.segment, '0'); assert.equal(canvas.dataset.audioTime, '0.000');
+  h.advance(500); assert.equal(canvas.dataset.expression, 'neutral');
+  avatar.destroy();
+});
+
+test('speech-driven head gesture stays within the existing atlas and follows playback time', () => {
+  const h = harness(), yaw = h.create(); // Same implementation, no extra model runtime.
+  const pose = h => h.canvas.dataset.yaw;
+  return yaw.avatar.ready.then(() => {
+    yaw.avatar.setPlaybackState({active:true, level:.8, clockMs:1000, expression:'neutral'});
+    h.advance(50);
+    const first = Number(pose(yaw));
+    h.advance(300);
+    assert.equal(Number(pose(yaw)), first, 'a stopped playback clock must not advance the head');
+    yaw.avatar.setPlaybackState({active:true, level:.8, clockMs:1600, expression:'neutral'});
+    h.advance(50);
+    const second = Number(pose(yaw));
+    assert.notEqual(first, second);
+    for (const time of [0, 250, 1000, 2500, 5000, 10000]) {
+      const value = yaw.avatar.setPlaybackState({active:true, level:.9, clockMs:time, expression:'neutral'});
+      h.advance(50);
+      assert.ok(Math.abs(Number(pose(yaw))) <= 3, 'yaw must remain inside precomputed frames');
+    }
+    yaw.avatar.stop();
+    assert.equal(yaw.canvas.dataset.yaw, '0.000');
+    yaw.avatar.destroy();
+  });
+});
+
+test('sharpened interpolation preserves endpoints and weights real atlas frames', () => {
+  const h = harness();
+  const left = h.crispAxis([[0, 1], [1, 0]]);
+  assert.deepEqual(Array.from(left, pair => Array.from(pair)), [[0,1],[1,0]]);
+  const sharpened = Array.from(h.crispAxis([[0,.75],[1,.25]]), pair => Array.from(pair));
+  assert.ok(sharpened[0][1] > .75, 'favor the nearest generated frame');
+  assert.ok(Math.abs(sharpened[0][1]+sharpened[1][1]-1)<1e-10);
+});
+
+test('mouth response is stronger but stops immediately and stays silent without audio', async () => {
+  const h=harness(), {avatar,canvas}=h.create(); await avatar.ready;
+  avatar.setPlaybackState({active:true, level:.35, clockMs:10, expression:'neutral'});
+  h.advance(50);
+  avatar.setPlaybackState({active:true, level:.35, clockMs:110, expression:'neutral'});
+  h.advance(100);
+  assert.ok(Number(canvas.dataset.mouth) > .35, 'spoken energy should create visible jaw motion');
+  const peak = Number(canvas.dataset.mouth);
+  avatar.setPlaybackState({active:true, level:0, clockMs:210, expression:'neutral'});
+  h.advance(100);
+  assert.ok(Number(canvas.dataset.mouth) < peak);
+  avatar.stop(); assert.equal(canvas.dataset.mouth,'0.000');
+  avatar.destroy();
+});
+
+test('listening energy drives bounded nod and tilt without opening speaking audio', async () => {
+  const h=harness(), {avatar,canvas}=h.create(); await avatar.ready;
+  avatar.setListeningLevel(.7); h.advance(50);
+  assert.equal(canvas.dataset.speaking,'false');
+  assert.equal(canvas.dataset.mouth,'0.000');
+  const nod=Number(canvas.dataset.nod), tilt=Number(canvas.dataset.tilt);
+  assert.ok(Number.isFinite(nod) && Math.abs(nod) <= 2.2);
+  assert.ok(Number.isFinite(tilt) && Math.abs(tilt) <= 1.6);
+  avatar.stop();
+  assert.equal(canvas.dataset.nod,'0.000');
+  assert.equal(canvas.dataset.tilt,'0.000');
+  avatar.destroy();
+});
+
+// The low-resolution atlas must be used only for center-aligned lip shapes.
+test('sharp original face stays primary and neural mouth has no yaw mixing', async () => {
+  const h=harness(), {avatar, canvas, draws}=h.create(); await avatar.ready;
+  avatar.setPlaybackState({active:true,level:.8,clockMs:1000,expression:'neutral'});
+  h.advance(50);
+  assert.equal(canvas.dataset.composite, 'sharp-original-eyes-and-mouth');
+  const frames=draws.filter(row=>row.length===9&&row[0]?.naturalWidth===768);
+  assert.ok(frames.length>0);
+  assert.ok(frames.every(row=>row[1]===256),
+    'source atlas x must always select the center-column mouth frames');
+  avatar.stop();avatar.destroy();
+});
+
+test('mouth overlay follows object-fit cover crop in portrait and landscape', () => {
+  const h = harness();
+  const tall = h.mouthGeometry(390,884), wide = h.mouthGeometry(1280,720);
+  assert.ok(tall && wide);
+  assert.ok(Math.abs(tall.centerY - (884/2 + 884*.11))<.01);
+  assert.ok(Math.abs(wide.centerY - (720/2 + 1280*.11))<.01);
+  assert.ok(wide.centerY>720*.62, 'wide fullscreen mouth must not mask the nose');
+  assert.ok(wide.radiusY < wide.radiusX/2, 'keep neural patch localized to lips and jaw');
+  assert.equal(h.mouthGeometry(0,100), null);
+});
+
+test('timed cues control mouth and head independently and interruption clears both', async () => {
+  const h = harness(), {avatar, canvas} = h.create();
+  await avatar.ready;
+  avatar.setPlaybackState({active: true, level: .9, clockMs: 500,
+    motion: {mouthOpen: 0, mouthRound: .8, yaw: 5, nod: 1, tilt: NaN}});
+  h.advance();
+  assert.equal(canvas.dataset.mouth, '0.000', 'loud audio cannot force a timed closure open');
+  assert.equal(canvas.dataset.mouthRound, '0.800');
+  assert.equal(canvas.dataset.yaw, '3.000');
+  assert.equal(canvas.dataset.nod, '1.000');
+  assert.equal(canvas.dataset.tilt, '0.000');
+  avatar.stop();
+  assert.equal(canvas.dataset.mouthRound, '0.000');
+  assert.equal(canvas.dataset.nod, '0.000');
+  assert.equal(canvas.dataset.motionSource, 'audio-level');
+  avatar.destroy();
+});
+
+test('listening acknowledgment returns to neutral and cancels when a reply starts', async () => {
+  const h = harness(), {avatar, canvas} = h.create();
+  await avatar.ready;
+  avatar.acknowledgeSpeechEnd();
+  h.advance(210);
+  assert.equal(canvas.dataset.nod, '1.400');
+  avatar.acknowledgeSpeechEnd();
+  h.advance(220);
+  assert.equal(canvas.dataset.nod, '0.000');
+  h.advance(1200);
+  avatar.acknowledgeSpeechEnd();
+  h.advance(210);
+  assert.equal(canvas.dataset.nod, '1.400');
+  avatar.setPlaybackState({active: true, level: 0, clockMs: 0,
+    motion: {mouthOpen: 0, nod: 0}});
+  h.advance();
+  assert.equal(canvas.dataset.nod, '0.000');
+  avatar.stop();
+  h.advance();
+  assert.equal(canvas.dataset.nod, '0.000');
+  avatar.destroy();
+});
+
+test('the same fixture gives audio-level and articulated playback with silence on interruption', async () => {
+  const {demoPlayback} = await import('../services/ax/avatar-speech-demo.mjs');
+  assert.ok(demoPlayback(530, true, 'level').level > 0);
+  assert.equal(demoPlayback(530, true, 'level').motion, undefined);
+  assert.equal(demoPlayback(530, true, 'timed').motion.mouthOpen, 0);
+  assert.equal(demoPlayback(600, true, 'timed').motion.mouthRound, .85);
+  assert.equal(demoPlayback(350, true, 'timed').motion.mouthOpen, .82);
+  assert.equal(demoPlayback(600, false, 'timed').active, false);
+  assert.equal(demoPlayback(1600, true, 'timed').active, false);
+});
+
+test('3D rig keeps manual depth turns and uses the current timed or audio-level mouth state', async () => {
+  const {rigPose} = await import('../services/ax/avatar-head-rig.mjs');
+  const {demoPlayback} = await import('../services/ax/avatar-speech-demo.mjs');
+  assert.deepEqual(rigPose(null, -35), {yaw: -35, pitch: 0, roll: 0, open: 0, round: 0});
+  assert.equal(rigPose(demoPlayback(530, true, 'level'), 0).open > 0, true);
+  assert.equal(rigPose(demoPlayback(530, true, 'timed'), 0).open, 0);
+  assert.equal(rigPose(demoPlayback(600, true, 'timed'), 0).round, .85);
+  assert.notEqual(rigPose(demoPlayback(1070, true, 'timed'), 30).pitch, 0);
+  assert.equal(rigPose(demoPlayback(1070, true, 'timed'), 30, true).pitch, 0);
+  assert.deepEqual(rigPose(demoPlayback(600, false, 'timed'), 35),
+    {yaw: 35, pitch: 0, roll: 0, open: 0, round: 0});
+});
+
+test('the bundled Blender rig has independent jaw weights and editable facial targets', async () => {
+  const {readHeadRig} = await import('../services/ax/avatar-head-rig.mjs');
+  const source = fs.readFileSync(new URL('../services/ax/team-avatar-assets/reign-lab-head.glb', import.meta.url));
+  const rig = readHeadRig(Uint8Array.from(source).buffer);
+  const {vertices, indices, headPivot, jawPivot} = rig;
+  assert.ok(vertices.length > 9000 * 16 && indices.length > 50000);
+  assert.ok(Math.abs(headPivot[1] + .315) < .001);
+  assert.ok(Math.abs(jawPivot[2] - .105) < .001);
+  const regions = new Set();
+  let movingJaw = false, rounded = false, blink = false;
+  for (let offset = 0; offset < vertices.length; offset += 16) {
+    regions.add(vertices[offset + 7]);
+    movingJaw ||= vertices[offset + 6] > .6 && vertices[offset + 5] < .4;
+    rounded ||= vertices[offset + 10] > .01;
+    blink ||= Math.abs(vertices[offset + 12]) > .005;
+  }
+  assert.deepEqual([...regions].sort(), [0,1,2,3,4]);
+  assert.ok(movingJaw && rounded && blink);
+  assert.equal(rig.albedo.type,'image/png');
+  assert.ok(rig.albedo.size > 10000);
+  assert.equal(new Uint8Array(await rig.albedo.arrayBuffer())[25],6,'the baked PNG includes its silhouette alpha channel');
+  assert.throws(() => readHeadRig(new ArrayBuffer(20)), /Invalid head asset/);
+});
+
+test('the 3D renderer keeps one surface texture and uses the real shaded dental geometry', () => {
+  const source = fs.readFileSync(new URL('../services/ax/avatar-head-rig.mjs', import.meta.url), 'utf8');
+  assert.match(source, /texture2D\(albedo,skinUV\)/);
+  assert.doesNotMatch(source, /sideWeight|sideReferences|rig-side-references/);
+  assert.match(source, /vec3\(\.83,\.775,\.69\)/, 'teeth use shaded ivory enamel');
+});

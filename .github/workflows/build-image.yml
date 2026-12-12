@@ -4,7 +4,7 @@ on:
     inputs:
       service:
         type: choice
-        options: [core, temporal, computer, ax]
+        options: [core, temporal, computer, ax, testing-node]
         required: true
       publish:
         description: Publish this version to GHCR (no Render deployment)
@@ -30,7 +30,7 @@ jobs:
           SERVICE: ${{ inputs.service }}
         run: |
           set -euo pipefail
-          case "$SERVICE" in core|temporal|computer|ax) ;; *) exit 1 ;; esac
+          case "$SERVICE" in core|temporal|computer|ax|testing-node) ;; *) exit 1 ;; esac
           test -f "services/$SERVICE/Dockerfile" || { echo "Application Dockerfile is not implemented yet."; exit 1; }
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/reign-$SERVICE:$GITHUB_SHA"
           docker build --platform linux/amd64 -f "services/$SERVICE/Dockerfile" -t "$image" .

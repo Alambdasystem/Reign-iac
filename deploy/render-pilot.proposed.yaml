@@ -11,7 +11,7 @@ services:
   region: oregon
   numInstances: 1
   image:
-    url: ghcr.io/alambdasystem/reign-temporal@sha256:afbae0626e74adbb7f1b4fab54b11342bc11af12df184b0847a5d6c55089aeb4
+    url: ghcr.io/alambdasystem/reign-temporal@sha256:846f93d1c959703f9ef76d7cd54e57c31859bc4b23d8f31707ef644472538685
   envVars:
   - key: PORT
     value: '7233'
@@ -26,7 +26,7 @@ services:
   region: oregon
   numInstances: 1
   image:
-    url: ghcr.io/alambdasystem/reign-computer@sha256:b2dbbefe732e56d2526391dcb9116051c3c10f5bc674e3751f91ebc1f0128faa
+    url: ghcr.io/alambdasystem/reign-computer@sha256:1b8c620572341740d245e507818302d28d10728d4dcc4e63e15bbaf198054385
   envVars:
   - key: PORT
     value: '10000'
@@ -64,7 +64,7 @@ services:
   region: oregon
   numInstances: 1
   image:
-    url: ghcr.io/alambdasystem/reign-core@sha256:cb058db6cb833080537ad9b1387fc6eb78b5079d2a1036889e5128b22045ea05
+    url: ghcr.io/alambdasystem/reign-core@sha256:915b8f864d03258abf004629a6d55b738e3bf7ba6517fb2a39e02e17db4b56f5
   envVars:
   - key: PORT
     value: '10000'
@@ -106,6 +106,23 @@ services:
     value: /var/data/reign-vault
   - key: REIGN_VAULT_KEY
     generateValue: true
+  # Optional outbound tailnet client. Enable only with the tested Core image,
+  # verified tailnet policy and a privately configured enrollment key.
+  - key: REIGN_TAILSCALE_ENABLED
+    value: '1'
+  - key: REIGN_TAILSCALE_HOSTNAME
+    value: render-reign-core
+  - key: REIGN_TAILSCALE_TAGS
+    value: tag:reign-render-core
+  # Permit only the grants declared in the verified tailnet policy. The
+  # current test-node grant allows ICMP only; the Core app is not exposed.
+  - key: REIGN_TAILSCALE_SHIELDS_UP
+    value: '0'
+  - key: REIGN_TAILSCALE_AUTHKEY
+    sync: false
+  # Enable the diagnostic only after verifying the backend and tailnet grant.
+  - key: REIGN_OLLAMA_PROBE_ENABLED
+    value: '0'
   # Existing private Core mount stores encrypted transcript records. The
   # Render generates/preserves a random 256-bit key; no secret enters Git.
   - key: REIGN_HISTORY_MODE
@@ -116,19 +133,56 @@ services:
   # provider provisioning, external IAM, or paid resources.
   - key: GENESIS_DRAFT_MODE
     value: enabled
+  # Core disk-backed node inventory only; no new workers or live dispatch.
+  - key: REIGN_NODES_MODE
+    value: inventory
+  # Shared rooms, employee access and documents use the existing private disk.
+  - key: REIGN_TEAM_MODE
+    value: disk
   - key: CREDENTIAL_CHANNEL_KEY
     generateValue: true
-  # Core derives both private endpoints from the referenced host variables.
+  # Use the tested image entrypoint and normal Tailscale-supervised CMD.
   dockerCommand: ''
-  # Block promotion unless real provider speech reaches the LangGraph status
-  # tool and returns non-silent audio. Synthetic input; no device-audio claim.
-  # Render pre-deploy has no persistent disk; run the real voice/graph probe
-  # with ephemeral *test* memory and Genesis draft registration disabled in
-  # this mountless pre-deploy container. Production startup still requires
-  # the private disk for both transcript history and Genesis drafts.
-  preDeployCommand: env REIGN_HISTORY_MODE=disabled GENESIS_DRAFT_MODE=disabled python -m reign.voice_acceptance
+  # Predeploy has no mounted disk. Require private voice/graph acceptance,
+  # the live scoped-worker protocol, and synthetic team vision/document/speech.
+  # Only this verification process disables disk features; runtime stays durable.
+  preDeployCommand: env -u REIGN_TAILSCALE_AUTHKEY REIGN_TAILSCALE_ENABLED=0 REIGN_HISTORY_MODE=disabled GENESIS_DRAFT_MODE=disabled REIGN_NODES_MODE=disabled REIGN_TEAM_MODE=disabled python -m reign.release_acceptance
   disk:
     name: reign-account-vault
+    mountPath: /var/data/reign-vault
+    sizeGB: 1
+- type: worker
+  name: reign-testing-node-1
+  runtime: image
+  plan: 0.5c-512mb
+  region: oregon
+  numInstances: 1
+  image:
+    url: ghcr.io/alambdasystem/reign-testing-node@sha256:e4a0323c93b81f1744ba67262657d29fa468c7f55306c32071d77b79ed2b1787
+  envVars:
+  - key: REIGN_NODE_ID
+    value: testing-node-1
+  - key: REIGN_NODE_MANAGER_URL
+    value: https://reign-ax-pilot-d934.onrender.com
+  - key: REIGN_NODE_PEER
+    value: render-reign-core
+  - key: REIGN_NODE_HEARTBEAT_SECONDS
+    value: '30'
+  - key: REIGN_TAILSCALE_ENABLED
+    value: '1'
+  - key: REIGN_TAILSCALE_HOSTNAME
+    value: testing-node-1
+  - key: REIGN_TAILSCALE_TAGS
+    value: tag:reign-render-test
+  - key: REIGN_TAILSCALE_SHIELDS_UP
+    value: '1'
+  # Set these through Render secrets after the Tailscale device and node are enrolled.
+  - key: REIGN_TAILSCALE_AUTHKEY
+    sync: false
+  - key: REIGN_NODE_TOKEN
+    sync: false
+  disk:
+    name: reign-testing-node-1-state
     mountPath: /var/data/reign-vault
     sizeGB: 1
 - type: web
@@ -138,7 +192,7 @@ services:
   region: oregon
   numInstances: 1
   image:
-    url: ghcr.io/alambdasystem/reign-ax@sha256:da66e985c2704d589802e1d0f68c41bd61be0c4fde90fc619aab1f6745fff39b
+    url: ghcr.io/alambdasystem/reign-ax@sha256:02d04e36b38e5e06cab1a356b25201eb7e38d45d91b6f6b214627e1b3c8678a3
   envVars:
   - key: PORT
     value: '10000'
@@ -156,12 +210,20 @@ services:
     generateValue: true
   - key: AX_ADMIN_PASSWORD
     generateValue: true
+  - key: AX_AVATAR_USERS_JSON
+    sync: false
+  - key: AX_NODE_MANAGER_USERS_JSON
+    sync: false
+  - key: AX_OWNER_USERS_JSON
+    sync: false
   - key: AX_PUBLIC_ORIGIN
     fromService:
       name: reign-ax-pilot
       type: web
       envVarKey: RENDER_EXTERNAL_URL
   - key: AX_ALLOW_INTERNAL_HTTP
+    value: '1'
+  - key: AX_TEAM_ENABLED
     value: '1'
   # Render passes the remainder after /bin/sh -c as one shell program. Do not
   # quote that entire program as in a local terminal command.
