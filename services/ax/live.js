@@ -419,24 +419,27 @@ function showDetails(){
 function selectTab(tab){if(!['Chat','Work'].includes(tab))return;selectedTab=tab;document.querySelectorAll('[data-tab]').forEach(button=>{button.classList.toggle('on',button.dataset.tab===tab);button.setAttribute('aria-pressed',String(button.dataset.tab===tab))});$('panelName').textContent=tab==='Chat'?'LIVING CANVAS':'WORKSPACE';showDetails();wake()}
 function openExpanded(){if(!sid||!connected)return;lastFocus=document.activeElement;$('remoteOverlay').hidden=false;document.body.style.overflow='hidden';$('closeRemote').focus()}
 function closeExpanded(){if($('remoteOverlay').hidden)return;$('remoteOverlay').hidden=true;document.body.style.overflow='';lastFocus?.focus();lastFocus=null}
-function avatarReturnPath(search){
+function loginReturnPath(search,role){
   // Return a fixed local route, never a URL supplied by the caller. Reject
-  // duplicate values and anything other than the exact allowlisted path.
+  // duplicate values and anything other than the exact role-specific route.
   const targets=new URLSearchParams(search).getAll('next');
-  return targets.length===1&&['/avatar-lab','/team'].includes(targets[0])?targets[0]:null;
+  const allowed=role==='owner'?['/avatar-lab','/team','/nodes','/training','/rewards']:
+    role==='node_manager'?['/nodes']:
+    ['avatar','employee'].includes(role)?['/avatar-lab','/team']:[];
+  return targets.length===1&&allowed.includes(targets[0])?targets[0]:null;
 }
 async function signedIn(profile){
   if(loggingOut)return;
-  if(!profile?.authenticated||!['owner','avatar','employee'].includes(profile.role))throw Error('Your account could not be verified. Reload and sign in again.');
+  if(!profile?.authenticated||!['owner','node_manager','avatar','employee'].includes(profile.role))throw Error('Your account could not be verified. Reload and sign in again.');
   accountRole=profile.role;logoutFailed=false;
   consoleGranted=accountRole==='employee'&&profile.landing_path==='/'&&profile.capabilities?.ai_chat===true;
   browserAllowed=accountRole==='owner';
   resetLinkedInPublishing(browserAllowed);
   // Unprivileged employees stay in Team. A server-verified grant permits the
   // console but never changes their account into the owner identity.
-  const destination=accountRole==='avatar'?'/avatar-lab':accountRole==='employee'&&!consoleGranted?'/team':avatarReturnPath(window.location?.search||'');
+  const destination=accountRole==='node_manager'?'/nodes':accountRole==='avatar'?'/avatar-lab':accountRole==='employee'&&!consoleGranted?'/team':loginReturnPath(window.location?.search||'',accountRole);
   if(destination){
-    authenticated=true;$('loginMessage').textContent=destination==='/team'?'Opening your team workspace…':'Opening Avatar Lab…';
+    authenticated=true;$('loginMessage').textContent=destination==='/team'?'Opening your team workspace…':destination==='/avatar-lab'?'Opening Avatar Lab…':'Opening Node Manager…';
     window.location.replace(destination);return;
   }
   authenticated=true;restoringWorkspace=true;$('loginPanel').hidden=true;$('console').hidden=false;$('loginMessage').textContent='';

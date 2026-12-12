@@ -390,7 +390,7 @@ async def node_console(request: Request):
         user(request)
     except HTTPException as error:
         if error.status_code == 401:
-            return RedirectResponse(url="/", status_code=303,
+            return RedirectResponse(url="/?next=%2Fnodes", status_code=303,
                                     headers={"Cache-Control": "no-store"})
         raise
     return FileResponse(ASSETS / "nodes.html", headers={
@@ -399,14 +399,26 @@ async def node_console(request: Request):
 
 @app.get("/training")
 async def training_console(request: Request):
-    owner_user(request)
+    try:
+        owner_user(request)
+    except HTTPException as error:
+        if error.status_code == 401:
+            return RedirectResponse(url="/?next=%2Ftraining", status_code=303,
+                                    headers={"Cache-Control": "no-store"})
+        raise
     return FileResponse(ASSETS / "training.html", headers={
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/rewards")
 async def rewards_console(request: Request):
-    owner_user(request)
+    try:
+        owner_user(request)
+    except HTTPException as error:
+        if error.status_code == 401:
+            return RedirectResponse(url="/?next=%2Frewards", status_code=303,
+                                    headers={"Cache-Control": "no-store"})
+        raise
     return FileResponse(ASSETS / "rewards.html", headers={
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
