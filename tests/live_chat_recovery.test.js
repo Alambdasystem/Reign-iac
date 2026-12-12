@@ -77,9 +77,10 @@ function harness({threadStatus = 404, oldBrowser = false, search = '', initially
   const json = (value, status = 200) => new Response(JSON.stringify(value), {
     status, headers: {'Content-Type': 'application/json'}
   });
-  const profile = {authenticated: true, username: role === 'avatar' ? 'mayur' : 'admin',
+  const profile = {authenticated: true, username: role === 'avatar' ? 'mayur' : role === 'node_manager' ? 'node-tester' : 'admin',
     display_name: role === 'avatar' ? 'Mayur' : 'Owner', role,
-    landing_path: role === 'avatar' ? '/avatar-lab' : '/', capabilities: {ai_chat: role === 'owner', avatar_lab: true}};
+    landing_path: role === 'node_manager' ? '/nodes' : role === 'avatar' ? '/avatar-lab' : '/',
+    capabilities: {ai_chat: role === 'owner', avatar_lab: true, node_management: role === 'node_manager'}};
   const fetch = async (url, options) => {
     const request = {path: url, method: options.method, body: options.body ? JSON.parse(options.body) : undefined};
     calls.push(request);
@@ -346,6 +347,26 @@ test('sign-in follows the same return path only after successful authentication'
   await h.node('loginForm').onsubmit({preventDefault() {}, currentTarget: h.node('loginForm')});
   assert.deepEqual(h.navigations, ['/avatar-lab']);
   assert.deepEqual(h.calls.map(call => call.path), ['/api/me', '/login']);
+  assert.equal(h.node('password').value, '');
+});
+
+test('node manager sign-in opens Node Manager without entering the owner console', async () => {
+  const h = harness({role: 'node_manager', search: '?next=%2Fnodes', initiallyAuthenticated: false});
+  await eventually(() => h.node('connection').textContent === 'SIGN IN');
+  h.node('username').value = 'node-tester';
+  h.node('password').value = 'disposable-test-password';
+  await h.node('loginForm').onsubmit({preventDefault() {}, currentTarget: h.node('loginForm')});
+  assert.deepEqual(h.navigations, ['/nodes']);
+  assert.deepEqual(h.calls.map(call => call.path), ['/api/me', '/login']);
+  assert.equal(h.node('password').value, '');
+});
+
+test('owner sign-in returns to an allowlisted distributed page', async () => {
+  const h = harness({search: '?next=%2Frewards', initiallyAuthenticated: false});
+  await eventually(() => h.node('connection').textContent === 'SIGN IN');
+  h.node('password').value = 'disposable-test-password';
+  await h.node('loginForm').onsubmit({preventDefault() {}, currentTarget: h.node('loginForm')});
+  assert.deepEqual(h.navigations, ['/rewards']);
   assert.equal(h.node('password').value, '');
 });
 
