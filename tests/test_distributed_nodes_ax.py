@@ -54,6 +54,21 @@ class NodeAXTests(unittest.TestCase):
             with TestClient(app, base_url="https://ax.example.com") as client:
                 self.assertEqual(client.post("/login", json={"username": "node-tester",
                                                                "password": "synthetic-node-manager-password"}).status_code, 200)
+
+                async def fake_core(method, path, data=None):
+                    if path == "/api/nodes":
+                        return httpx.Response(200, json={"nodes": [
+                            {"node_id": "testing-node-1", "status": "online"}]})
+                    if path == "/api/node-jobs":
+                        return httpx.Response(200, json={"jobs": []})
+                    raise AssertionError(f"unexpected Core path {path}")
+
+                with patch("reign.ax.core", new=AsyncMock(side_effect=fake_core)):
+                    inventory = client.get("/api/nodes")
+                    self.assertEqual(inventory.status_code, 200, inventory.text)
+                    self.assertEqual(inventory.json()["nodes"][0]["node_id"], "testing-node-1")
+                    self.assertEqual(client.get("/api/node-jobs").status_code, 200)
+
                 self.assertEqual(client.get("/training").status_code, 403)
                 self.assertEqual(client.get("/rewards").status_code, 403)
                 self.assertEqual(client.get("/api/node-rewards").status_code, 403)
