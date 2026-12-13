@@ -359,6 +359,8 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
       const suppressPose = reducedMotion?.matches;
       rig.paint({
         ...clipExpressions,
+        smoothPose: true,
+        reducedMotion: suppressPose,
         yaw: suppressPose ? 0 : headYaw * 4,
         pitch: suppressPose ? 0 : headNod * 4,
         roll: suppressPose ? 0 : headTilt,
@@ -367,7 +369,7 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
         open: speaking ? mouth * (motion ? 1 : .60) : 0,
         round: speaking ? motion?.mouthRound ?? 0 : 0,
         blink,
-      });
+      }, now);
       head?.hide();
       rigLayer.hidden = false;
       canvas.dataset.renderer = 'mesh-3d';

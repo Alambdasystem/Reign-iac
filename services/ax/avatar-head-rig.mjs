@@ -16,6 +16,14 @@ export function rigPose(playback, turn, reducedMotion = false) {
   };
 }
 
+export function easeRigAngles(previous, target, elapsedMs, timeConstant) {
+  const blend = -Math.expm1(-limit(elapsedMs, 0, 100) / timeConstant);
+  return target.map((angle, i) => {
+    const delta = angle - previous[i];
+    return Math.abs(delta) < .03 ? angle : previous[i] + delta * blend;
+  });
+}
+
 export function readHeadRig(bytes) {
   const header = new DataView(bytes);
   if (header.getUint32(0,true) !== 0x46546c67 || header.getUint32(4,true) !== 2 ||
@@ -58,7 +66,7 @@ export function readHeadRig(bytes) {
   const binds = take(skin.inverseBindMatrices);
   const pivot = joint => Array.from(binds.subarray(joint*16+12,joint*16+15),value=>-value);
   const vertices = [], indices = [];
-  const materials = ['Portrait','Mouth interior','Upper teeth','Tongue'];
+  const materials = ['Portrait','Mouth interior','Upper teeth','Tongue','', 'Nape hair'];
   for (const primitive of mesh.primitives) {
     const first = vertices.length/16;
     const a = primitive.attributes;
@@ -101,6 +109,7 @@ uniform vec3 headPivot;
 uniform vec3 jawPivot;
 uniform vec3 face;
 uniform vec3 expression;
+uniform vec2 hairLag;
 varying highp vec2 sourceUV;
 varying highp vec3 posedPoint;
 varying highp vec2 skinUV;
@@ -135,9 +144,15 @@ void main() {
   jaw.yz = turn(-face.x * .47) * jaw.yz;
   jaw += jawPivot;
   p = p * (1.-skin.x-skin.y) + rotateHead(p)*skin.x + rotateHead(jaw)*skin.y;
+  if (material > 4.5) {
+    // Anchor the roots and let the lower layer trail within the nape.
+    float tip = smoothstep(.716,.783,uv.y);
+    p.x += hairLag.x * .0017 * tip;
+    p.y += hairLag.y * .0014 * tip;
+  }
   posedPoint = p;
   // One camera for every angle. The planar background stays in screen space.
-  float perspective = material > 3.5 ? 1. : 1. - p.z*.165;
+  float perspective = abs(material - 4.) < .25 ? 1. : 1. - p.z*.165;
   gl_Position = vec4(p.xy*2., -p.z, perspective);
 }`;
 
@@ -165,18 +180,21 @@ void main() {
   vec3 normal = visibleNormal();
   vec2 uv = clamp(sourceUV, .001, .999);
   float part = floor(material + .5);
-  if (part == 1. || part == 3.) {
+  if (part == 1.) {
+    float depth = smoothstep(.06,.88,skinUV.x);
+    gl_FragColor = vec4(mix(vec3(.28,.105,.122),vec3(.080,.027,.035),depth),1.);
+    return;
+  }
+  if (part == 3.) {
     float softLight = max(0.,dot(normal,normalize(vec3(-.18,.39,.90))));
-    vec3 tint = part == 1. ? vec3(.17,.061,.068) : vec3(.35,.13,.145);
-    gl_FragColor = vec4(tint * (.62+.30*softLight),1.);
+    gl_FragColor = vec4(vec3(.29,.101,.121) * (.55+.23*softLight),1.);
     return;
   }
   if (part == 2.) {
     float curve = max(0.,dot(normal,normalize(vec3(-.27,.5,.78))));
-    float highlight = pow(max(0.,dot(normal,normalize(vec3(-.18,.34,.92)))),12.);
-    float tooth = .965 + .035*cos(posedPoint.x*730.);
-    vec3 enamel = vec3(.83,.775,.69) * tooth * (.68 + .27*curve);
-    gl_FragColor = vec4(enamel + vec3(.10,.085,.063)*highlight,1.);
+    float highlight = pow(max(0.,dot(normal,normalize(vec3(-.18,.34,.92)))),16.);
+    vec3 enamel = vec3(.83,.775,.69) * (.48 + .29*curve);
+    gl_FragColor = vec4(enamel + vec3(.048,.040,.027)*highlight,1.);
     return;
   }
   vec3 original = texture2D(portrait,uv).rgb;
@@ -200,7 +218,7 @@ void main() {
   // The central neck crosses into the original collar before the mesh ends.
   float collar = smoothstep(.785,.88,uv.y) * (1. - smoothstep(.105,.228,abs(uv.x-.5)));
   vec2 screen = vec2(gl_FragCoord.x/frameSize.x,1.-gl_FragCoord.y/frameSize.y);
-  color = mix(color,texture2D(portrait,screen).rgb,collar);
+  if (part == 0.) color = mix(color,texture2D(portrait,screen).rgb,collar);
   gl_FragColor = vec4(color,1.);
 }`;
 
@@ -266,7 +284,7 @@ export async function createHeadRig(canvas, signal, unavailable) {
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, name === 'albedo' ? gl.REPEAT : gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
       gl.uniform1i(gl.getUniformLocation(program, name), unit);
@@ -277,27 +295,44 @@ export async function createHeadRig(canvas, signal, unavailable) {
     gl.uniform2f(gl.getUniformLocation(program, 'frameSize'),canvas.width,canvas.height);
     const pose = gl.getUniformLocation(program, 'pose');
     const face = gl.getUniformLocation(program, 'face');
+    const hairLag = gl.getUniformLocation(program, 'hairLag');
     const expression = gl.getUniformLocation(program, 'expression');
     gl.uniform3fv(gl.getUniformLocation(program, 'headPivot'), geometry.headPivot);
     gl.uniform3fv(gl.getUniformLocation(program, 'jawPivot'), geometry.jawPivot);
     if (gl.getError() !== gl.NO_ERROR) throw Error('Could not allocate head geometry');
     canvas.addEventListener('webglcontextlost', lost, {once: true});
     canvas.dataset.state = 'ready';
-    let lastFrame;
+    let lastFrame, lastTime, headAngles, hairAngles, lastLag;
     return {
-      paint(frame) {
-        if (disposed || (lastFrame && frame.yaw === lastFrame.yaw && frame.pitch === lastFrame.pitch &&
+      paint(frame, now = performance.now()) {
+        if (disposed) return false;
+        const target = [frame.yaw, frame.pitch, frame.roll];
+        const dt = lastTime === undefined ? 0 : now - lastTime;
+        lastTime = now;
+        headAngles = !headAngles || frame.reducedMotion || !frame.smoothPose
+          ? target : easeRigAngles(headAngles, target, dt, 85);
+        hairAngles = !hairAngles || frame.reducedMotion
+          ? headAngles : easeRigAngles(hairAngles, headAngles, dt, 130);
+        const lag = hairAngles.slice(0,2).map((angle, i) => limit(angle-headAngles[i], -6, 6));
+        const moving = headAngles.some((angle,i) => angle !== target[i]) ||
+          hairAngles.some((angle,i) => angle !== headAngles[i]);
+        const [yaw, pitch, roll] = headAngles;
+        frame = {...frame, yaw, pitch, roll};
+        if (lastFrame && lag.every((value,i) => value === lastLag[i]) && frame.yaw === lastFrame.yaw && frame.pitch === lastFrame.pitch &&
             frame.roll === lastFrame.roll && frame.open === lastFrame.open && frame.round === lastFrame.round && frame.blink === lastFrame.blink &&
-            frame.warm === lastFrame.warm && frame.thoughtful === lastFrame.thoughtful && frame.concerned === lastFrame.concerned)) return;
+            frame.warm === lastFrame.warm && frame.thoughtful === lastFrame.thoughtful && frame.concerned === lastFrame.concerned) return moving;
         lastFrame = frame;
+        lastLag = lag;
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniform3f(pose, radians(frame.yaw), radians(frame.pitch), radians(frame.roll));
+        gl.uniform2f(hairLag, ...lag);
         gl.uniform3f(face, frame.open, frame.round, frame.blink || 0);
         gl.uniform3f(expression, frame.warm || 0, frame.thoughtful || 0, frame.concerned || 0);
         gl.drawElements(gl.TRIANGLES, geometry.indices.length, gl.UNSIGNED_SHORT, 0);
         canvas.dataset.turn = frame.yaw.toFixed(1);
         canvas.dataset.open = frame.open.toFixed(2);
         canvas.dataset.round = frame.round.toFixed(2);
+        return moving;
       },
       destroy,
     };

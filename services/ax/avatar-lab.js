@@ -6,12 +6,14 @@ import { createPortraitPreferences, portraitAccountKey, portraitCrop, preparePor
 const $ = (id) => document.getElementById(id);
 const speechPanel = $('speechDemoPanel'), speechAudio = $('speechDemoAudio');
 const speechTurn = $('speechRigTurn');
-let speechRig = null, speechRigAbort, paintSpeechRig = null;
+let speechRig = null, speechRigAbort, paintSpeechRig = null, speechRigFrame = null;
 let speechAvatar = null, speechDemoEpoch = 0, speechWaiting = false;
 
 function stopSpeechDemo() {
   speechDemoEpoch++;
   speechRigAbort?.abort();
+  if (speechRigFrame !== null) cancelAnimationFrame(speechRigFrame);
+  speechRigFrame = null;
   speechRig?.destroy();
   speechRig = null;
   paintSpeechRig = null;
@@ -82,9 +84,19 @@ async function loadSpeechRig(readPlayback) {
     if (abort.signal.aborted || !rig) { rig?.destroy(); return; }
     speechRig = rig;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    paintSpeechRig = (playback = readPlayback()) =>
-      speechRig.paint({...rigPose(playback, Number(speechTurn.value), reducedMotion.matches),
-        blink: Number($('speechDemoCanvas').dataset.blink) || 0});
+    paintSpeechRig = (playback = readPlayback()) => {
+      const moving = speechRig.paint({
+        ...rigPose(playback, Number(speechTurn.value), reducedMotion.matches),
+        reducedMotion: reducedMotion.matches,
+        blink: Number($('speechDemoCanvas').dataset.blink) || 0,
+      });
+      if (moving && speechRigFrame === null) {
+        speechRigFrame = requestAnimationFrame(() => {
+          speechRigFrame = null;
+          paintSpeechRig?.();
+        });
+      }
+    };
     $('speechRigFigure').hidden = false;
     $('speechRigControls').hidden = false;
     paintSpeechRig();

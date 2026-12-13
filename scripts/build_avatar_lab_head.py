@@ -42,8 +42,18 @@ def ring(y):
     raise ValueError(y)
 
 
+def lip_jaw_weight(u):
+    along = min(1, max(0, (u-MOUTH_LEFT)/(MOUTH_RIGHT-MOUTH_LEFT)))
+    return math.sin(math.pi*along)**.75
+
+
 def jaw_weight(u, y, front):
-    return min(1, 1.6 * bump(u,y,.509,.665,.135,.12) * front) if y >= MOUTH_Y else 0
+    if y <= MOUTH_Y:
+        return 0
+    blend = min(1, (y-MOUTH_Y)/.054)
+    blend = blend*blend*(3-2*blend)
+    chin = min(1, 1.6*bump(u,y,.509,.665,.135,.12)*front)
+    return lip_jaw_weight(u)*front*(1-blend) + chin*blend
 
 
 class Geometry:
@@ -84,7 +94,11 @@ def make_geometry():
             # Give the head enough front-to-back volume that a modest yaw
             # reveals the cheek and jaw silhouette instead of collapsing to
             # a thin photographic card. Keep facial landmarks UV-locked.
-            z = 1.27 * (depth*math.cos(angle) + front*(
+            cosine = math.cos(angle)
+            # Round the rear vault above the neck and back the temples with volume.
+            rear = .020 * max(0, -cosine)**1.4 * math.exp(-((y-.31)/.24)**2)
+            temple = .012 * (math.sin(angle)**2) * front * math.exp(-((y-.38)/.17)**2)
+            z = 1.27 * (depth*cosine - rear + temple + front*(
                 .078*bump(u,y,.503,.48,.063,.114)
                 + .038*(bump(u,y,.365,.523,.095,.085)+bump(u,y,.640,.523,.095,.085))
                 + .026*bump(u,y,.506,.718,.103,.079)
@@ -107,8 +121,7 @@ def make_geometry():
         if min(col, columns-col) < columns/8 and MOUTH_LEFT < u < MOUTH_RIGHT:
             x, neg_z, y = geo.points[index]
             rounded = geo.rounded[index]
-            along = (u-MOUTH_LEFT)/(MOUTH_RIGHT-MOUTH_LEFT)
-            lip_weight = math.sin(math.pi*along)**.75
+            lip_weight = lip_jaw_weight(u)
             lower_lip[col] = geo.vertex((x,y-.00012*lip_weight,-neg_z),(u,MOUTH_Y),
                 1, lip_weight, (rounded[0],rounded[2],-rounded[1]), surface_u=geo.surface_uv[index][0])
     for row in range(len(rows)-1):
@@ -118,20 +131,12 @@ def make_geometry():
             if row == seam:
                 a, b = lower_lip.get(col,a), lower_lip.get(following,b)
             geo.face((a,b,(row+1)*columns+following,(row+1)*columns+col))
-    # Curved mouth pocket recessed from the continuous lip contact line.
-    # The opening comes from moving the lower lip with the jaw.
-    for i in range(21):
-        x = -.080 + i*.008
-        arc = math.sin(math.pi*i/20)**.7
-        front = .12 + .035*arc
-        first = geo.vertex((x+.009,-.110+.002*arc,front),(.5,.615),1,0)
-        geo.vertex((x+.009,-.142-.018*arc,front-.010),(.5,.615),1,.68)
-        if i:
-            geo.face((first-2,first,first+1,first-1),1)
+    add_mouth_lining(geo, seam*columns, columns, lower_lip)
+    add_nape_hair(geo)
     # Rounded crowns on a recessed dental arch. The central incisors are
     # wider, and the outer teeth sit deeper so the lips occlude them sooner.
     for side in (-1,1):
-        for center, width, length in [(.0067,.0064,.0049),(.0184,.0053,.0042),(.0286,.0044,.0039)]:
+        for center, width, length in [(.0066,.0060,.0051),(.0180,.0049,.0042),(.0278,.0044,.0037)]:
             first = len(geo.points)
             for band in range(7):
                 latitude = math.pi*band/6
@@ -140,8 +145,8 @@ def make_geometry():
                     angle = 2*math.pi*step/12
                     radius = math.sin(latitude)**.55
                     x = side*center + width*radius*math.sin(angle)
-                    z = .153 - 4.5*x*x + .0048*radius*math.cos(angle)
-                    y = -.123 + length*height + .035*abs(x)
+                    z = .162 - 6.3*x*x + .0040*radius*math.cos(angle)
+                    y = -.119 + length*height + .055*abs(x)
                     geo.vertex((.009+x,y,z),(.5,.615),1,0)
                     if band < 6:
                         a = first+band*12+step
@@ -153,14 +158,75 @@ def make_geometry():
         v = row/6
         for col in range(15):
             u = col/7-1
-            width = .049*(.70+.30*math.sin(math.pi*v))
+            width = .045*(.70+.30*math.sin(math.pi*v))
             x = .009+u*width
-            y = -.147 - .023*v + .010*(1-u*u)
-            z = .169 - .013*u*u - .022*v
+            y = -.155 - .021*v + .008*(1-u*u)
+            z = .160 - .013*u*u - .022*v
             index = geo.vertex((x,y,z),(col/14,.62+v*.08),1,.86)
             if row and col:
                 geo.face((index-16,index-15,index,index-1),3)
     return geo
+
+
+def add_mouth_lining(geo, seam_start, columns, lower_lip):
+    ordered = sorted(lower_lip, key=lambda col: geo.uvs[seam_start+col][0])
+    rim = [(ordered[0]-1)%columns, *ordered, (ordered[-1]+1)%columns]
+    surfaces = []
+    for lower in (False, True):
+        rows = []
+        for depth in (0., .43, 1.):
+            row = []
+            for col in rim:
+                upper = seam_start+col
+                edge = lower_lip.get(col, upper) if lower else upper
+                x, negative_z, y = geo.points[edge]
+                u, flipped_v = geo.uvs[edge]
+                dx, negative_dz, dy = geo.rounded[edge]
+                head, jaw = geo.weights[edge][1:]
+                wall_y = -.170 if lower else -.089
+                influence = jaw/(head+jaw)*(1-depth) + (.86*depth if lower else 0.)
+                row.append(geo.vertex(
+                    (x*(1-.22*depth), y+(wall_y-y)*depth, -negative_z*(1-depth)+.078*depth),
+                    (u,1-flipped_v), head+jaw, influence,
+                    (dx*(1-depth),dy*(1-depth),-negative_dz*(1-depth)), surface_u=depth,
+                ))
+            if rows:
+                bridge_rows(geo, rows[-1], row, 1)
+            rows.append(row)
+        surfaces.append(rows)
+
+    upper, lower = surfaces
+    bridge_rows(geo, upper[-1], lower[-1], 1)
+    for corner in (0, -1):
+        bridge_rows(geo, [row[corner] for row in upper], [row[corner] for row in lower], 1)
+
+
+def bridge_rows(geo, first, second, material):
+    for index in range(len(first)-1):
+        geo.face((first[index],first[index+1],second[index+1],second[index]), material)
+
+
+def add_nape_hair(geo):
+    # Two lower layers curve behind the neck. They overlap the existing
+    # hair at the roots and taper around the neck before reaching the collar.
+    for side in (-1, 1):
+        previous = None
+        for row in range(13):
+            t = row/12
+            current = []
+            for col in range(15):
+                across = col/14
+                angle = side*(1.12 + 1.35*across + .20*t)
+                x = .009 + (.301-.056*t)*math.sin(angle)
+                y = .5 - (.715 + (.142-.012*math.cos(math.pi*across))*t)
+                z = (.221-.069*t)*math.cos(angle) - .007*t
+                # Use a darker part of the hair atlas, above the photographed collar.
+                atlas_v = .715 + .068*t
+                current.append(geo.vertex((x,y,z),(.5,atlas_v),1,0,
+                    surface_u=(.5+angle/(2*math.pi))%1))
+            if previous:
+                bridge_rows(geo, previous, current, 4)
+            previous = current
 
 
 def bake_surface():
@@ -239,6 +305,15 @@ def bake_surface():
     crown_weight = 1-smooth(.13,.26,height)
     color = color*(1-crown_weight[...,None]) + crown*crown_weight[...,None]
 
+    # The generated side references contain face features in deep shadow.
+    # Fade them out on the rear hemisphere and sample a continuous hair-only
+    # strip instead. The same sample reaches both horizontal atlas edges.
+    rear_u = .221 + .015*np.sin(angle) + .004*np.sin(3*angle + height*5)
+    rear_v = .36 + .47*height
+    rear_hair = sample(front,rear_u,rear_v)
+    rear_weight = 1-smooth(-.75,.16,forward)
+    color = color*(1-rear_weight[...,None]) + rear_hair*rear_weight[...,None]
+
     # Mark captured background outside the face in UV space so the hairline
     # rides with the mesh. This mask never depends on the live yaw.
     gray_front = np.linalg.norm(original[:,:,:3]-[.72,.69,.66],axis=-1)
@@ -274,6 +349,9 @@ def make_scene():
         material = bpy.data.materials.new(name)
         material.diffuse_color = color
         mesh.materials.append(material)
+    hair = portrait.copy()
+    hair.name = "Nape hair"
+    mesh.materials.append(hair)
     uv = mesh.uv_layers.new(name="Skin texture")
     source_uv = mesh.uv_layers.new(name="Portrait coordinates")
     for polygon, material in zip(mesh.polygons,geo.materials):
