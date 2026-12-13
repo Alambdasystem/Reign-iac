@@ -144,9 +144,13 @@ void main() {
   jaw.yz = turn(-face.x * .47) * jaw.yz;
   jaw += jawPivot;
   p = p * (1.-skin.x-skin.y) + rotateHead(p)*skin.x + rotateHead(jaw)*skin.y;
-  if (material > 4.5) {
-    // Anchor the roots and let the lower layer trail within the nape.
-    float tip = smoothstep(.716,.783,uv.y);
+  if (material < .5 || material > 4.5) {
+    // Move both the visible lower hair curtain and its overlapping nape layer.
+    // In rest space the face and collar stay outside the deformation mask.
+    float atlasAngle = (surface.x - .5) * 6.2831853;
+    float side = 1. - smoothstep(.30,.51,cos(atlasAngle));
+    float tip = material > 4.5 ? smoothstep(.716,.783,uv.y)
+      : smoothstep(.72,.865,uv.y) * side;
     p.x += hairLag.x * .0017 * tip;
     p.y += hairLag.y * .0014 * tip;
   }
