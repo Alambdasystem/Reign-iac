@@ -323,3 +323,12 @@ test('3D head and hair easing is bounded and reaches a stable rest pose', async 
   for (let i = 0; i < 90; i++) angles = easeRigAngles(angles, target, 16, 130);
   assert.deepEqual(angles, target);
 });
+
+test('3D speech posture grows across a phrase and returns neutral when playback ends', async () => {
+  const {speechBodyPose} = await import('../services/ax/reign-avatar.js');
+  assert.deepEqual(speechBodyPose(0, true), {yaw: 0, pitch: -0, roll: 0, lean: 0});
+  assert.ok(speechBodyPose(350, true).lean < speechBodyPose(700, true).lean);
+  assert.equal(speechBodyPose(2000, true).lean, .62);
+  assert.ok(speechBodyPose(960, true).pitch < 0);
+  assert.deepEqual(speechBodyPose(2000, false), {yaw: 0, pitch: 0, roll: 0, lean: 0});
+});

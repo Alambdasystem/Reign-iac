@@ -1,6 +1,6 @@
 import { createPortraitEngine } from '/assets/portrait-engine.js';
 import { createMotionCompositor } from '/assets/portrait-motion.js';
-import { createReignAvatar } from '/assets/reign-avatar.js';
+import { createReignAvatar, speechBodyPose } from '/assets/reign-avatar.js';
 import { createPortraitPreferences, portraitAccountKey, portraitCrop, preparePortrait } from '/assets/portrait-preference.js';
 
 const $ = (id) => document.getElementById(id);
@@ -88,6 +88,7 @@ async function loadSpeechRig(readPlayback) {
       const moving = speechRig.paint({
         ...rigPose(playback, Number(speechTurn.value), reducedMotion.matches),
         reducedMotion: reducedMotion.matches,
+        lean: speechBodyPose(playback.clockMs,playback.active).lean,
         blink: Number($('speechDemoCanvas').dataset.blink) || 0,
       });
       if (moving && speechRigFrame === null) {

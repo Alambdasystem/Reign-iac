@@ -16,11 +16,11 @@ export function rigPose(playback, turn, reducedMotion = false) {
   };
 }
 
-export function easeRigAngles(previous, target, elapsedMs, timeConstant) {
+export function easeRigAngles(previous, target, elapsedMs, timeConstant, settleDistance = .03) {
   const blend = -Math.expm1(-limit(elapsedMs, 0, 100) / timeConstant);
   return target.map((angle, i) => {
     const delta = angle - previous[i];
-    return Math.abs(delta) < .03 ? angle : previous[i] + delta * blend;
+    return Math.abs(delta) < settleDistance ? angle : previous[i] + delta * blend;
   });
 }
 
@@ -110,6 +110,7 @@ uniform vec3 jawPivot;
 uniform vec3 face;
 uniform vec3 expression;
 uniform vec2 hairLag;
+uniform float bodyLean;
 varying highp vec2 sourceUV;
 varying highp vec3 posedPoint;
 varying highp vec2 skinUV;
@@ -154,6 +155,11 @@ void main() {
     p.x += hairLag.x * .0017 * tip;
     p.y += hairLag.y * .0014 * tip;
   }
+  if (abs(material - 4.) > .25) {
+    float aboveCollar = 1. - smoothstep(.62,.90,uv.y);
+    p.z += .105 * bodyLean * aboveCollar;
+    p.y -= .018 * bodyLean * aboveCollar;
+  }
   posedPoint = p;
   // One camera for every angle. The planar background stays in screen space.
   float perspective = abs(material - 4.) < .25 ? 1. : 1. - p.z*.165;
@@ -168,6 +174,7 @@ precision highp float;
 uniform sampler2D portrait;
 uniform sampler2D albedo;
 uniform vec2 frameSize;
+uniform float bodyLean;
 uniform vec3 pose;
 varying highp vec2 sourceUV;
 varying highp vec3 posedPoint;
@@ -179,6 +186,12 @@ vec3 visibleNormal() {
 #else
   return normalize(vec3(posedPoint.x*2., .2, 1.));
 #endif
+}
+vec2 shoulderSource(vec2 point) {
+  // Keep the portrait background fixed. The warp lives inside the shirt.
+  float fabric = smoothstep(.81,.91,point.y) * (1. - smoothstep(.95,1.,point.y));
+  fabric *= 1. - smoothstep(.27,.46,abs(point.x-.5));
+  return point + vec2((point.x-.5)*-.036, .013) * bodyLean * fabric;
 }
 void main() {
   vec3 normal = visibleNormal();
@@ -201,7 +214,6 @@ void main() {
     gl_FragColor = vec4(enamel + vec3(.048,.040,.027)*highlight,1.);
     return;
   }
-  vec3 original = texture2D(portrait,uv).rgb;
   if (part == 4.) {
     // Restore a background behind the rotating silhouette from adjacent
     // portrait pixels. Preserve the original shirt and lower neck.
@@ -210,7 +222,7 @@ void main() {
     float head = center * (1. - smoothstep(body-.012,body+.01,uv.y));
     vec3 left = texture2D(portrait,vec2(min(uv.x,.13),uv.y)).rgb;
     vec3 right = texture2D(portrait,vec2(max(uv.x,.87),uv.y)).rgb;
-    gl_FragColor = vec4(mix(original,mix(left,right,smoothstep(.13,.87,uv.x)),head),1.);
+    gl_FragColor = vec4(mix(texture2D(portrait,shoulderSource(uv)).rgb,mix(left,right,smoothstep(.13,.87,uv.x)),head),1.);
     return;
   }
   vec4 surfaceColor = texture2D(albedo,skinUV);
@@ -222,7 +234,7 @@ void main() {
   // The central neck crosses into the original collar before the mesh ends.
   float collar = smoothstep(.785,.88,uv.y) * (1. - smoothstep(.105,.228,abs(uv.x-.5)));
   vec2 screen = vec2(gl_FragCoord.x/frameSize.x,1.-gl_FragCoord.y/frameSize.y);
-  if (part == 0.) color = mix(color,texture2D(portrait,screen).rgb,collar);
+  if (part == 0.) color = mix(color,texture2D(portrait,shoulderSource(screen)).rgb,collar);
   gl_FragColor = vec4(color,1.);
 }`;
 
@@ -300,13 +312,14 @@ export async function createHeadRig(canvas, signal, unavailable) {
     const pose = gl.getUniformLocation(program, 'pose');
     const face = gl.getUniformLocation(program, 'face');
     const hairLag = gl.getUniformLocation(program, 'hairLag');
+    const bodyLean = gl.getUniformLocation(program, 'bodyLean');
     const expression = gl.getUniformLocation(program, 'expression');
     gl.uniform3fv(gl.getUniformLocation(program, 'headPivot'), geometry.headPivot);
     gl.uniform3fv(gl.getUniformLocation(program, 'jawPivot'), geometry.jawPivot);
     if (gl.getError() !== gl.NO_ERROR) throw Error('Could not allocate head geometry');
     canvas.addEventListener('webglcontextlost', lost, {once: true});
     canvas.dataset.state = 'ready';
-    let lastFrame, lastTime, headAngles, hairAngles, lastLag;
+    let lastFrame, lastTime, headAngles, hairAngles, lastLag, lean = 0;
     return {
       paint(frame, now = performance.now()) {
         if (disposed) return false;
@@ -314,15 +327,17 @@ export async function createHeadRig(canvas, signal, unavailable) {
         const dt = lastTime === undefined ? 0 : now - lastTime;
         lastTime = now;
         headAngles = !headAngles || frame.reducedMotion || !frame.smoothPose
-          ? target : easeRigAngles(headAngles, target, dt, 85);
+          ? target : easeRigAngles(headAngles, target, dt, 185);
         hairAngles = !hairAngles || frame.reducedMotion
-          ? headAngles : easeRigAngles(hairAngles, headAngles, dt, 130);
+          ? headAngles : easeRigAngles(hairAngles, headAngles, dt, 245);
+        const leanTarget = frame.reducedMotion ? 0 : limit(frame.lean, 0, 1);
+        lean = frame.reducedMotion ? 0 : easeRigAngles([lean], [leanTarget], dt, 340, .002)[0];
         const lag = hairAngles.slice(0,2).map((angle, i) => limit(angle-headAngles[i], -6, 6));
-        const moving = headAngles.some((angle,i) => angle !== target[i]) ||
+        const moving = lean !== leanTarget || headAngles.some((angle,i) => angle !== target[i]) ||
           hairAngles.some((angle,i) => angle !== headAngles[i]);
         const [yaw, pitch, roll] = headAngles;
-        frame = {...frame, yaw, pitch, roll};
-        if (lastFrame && lag.every((value,i) => value === lastLag[i]) && frame.yaw === lastFrame.yaw && frame.pitch === lastFrame.pitch &&
+        frame = {...frame, yaw, pitch, roll, lean};
+        if (lastFrame && frame.lean === lastFrame.lean && lag.every((value,i) => value === lastLag[i]) && frame.yaw === lastFrame.yaw && frame.pitch === lastFrame.pitch &&
             frame.roll === lastFrame.roll && frame.open === lastFrame.open && frame.round === lastFrame.round && frame.blink === lastFrame.blink &&
             frame.warm === lastFrame.warm && frame.thoughtful === lastFrame.thoughtful && frame.concerned === lastFrame.concerned) return moving;
         lastFrame = frame;
@@ -330,10 +345,12 @@ export async function createHeadRig(canvas, signal, unavailable) {
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.uniform3f(pose, radians(frame.yaw), radians(frame.pitch), radians(frame.roll));
         gl.uniform2f(hairLag, ...lag);
+        gl.uniform1f(bodyLean, lean);
         gl.uniform3f(face, frame.open, frame.round, frame.blink || 0);
         gl.uniform3f(expression, frame.warm || 0, frame.thoughtful || 0, frame.concerned || 0);
         gl.drawElements(gl.TRIANGLES, geometry.indices.length, gl.UNSIGNED_SHORT, 0);
         canvas.dataset.turn = frame.yaw.toFixed(1);
+        canvas.dataset.lean = lean.toFixed(3);
         canvas.dataset.open = frame.open.toFixed(2);
         canvas.dataset.round = frame.round.toFixed(2);
         return moving;

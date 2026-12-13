@@ -96,9 +96,12 @@ def make_geometry():
             # a thin photographic card. Keep facial landmarks UV-locked.
             cosine = math.cos(angle)
             # Round the rear vault above the neck and back the temples with volume.
-            rear = .020 * max(0, -cosine)**1.4 * math.exp(-((y-.31)/.24)**2)
+            rear = .030 * max(0, -cosine)**1.4 * math.exp(-((y-.28)/.28)**2)
+            nape = .046 * max(0, -cosine)**1.3 * math.exp(-((y-.80)/.14)**2)
+            taper = .20 * (1-cosine)/2 * math.exp(-((y-.77)/.18)**2)
+            side_x = (u-.5) * (1-taper)
             temple = .012 * (math.sin(angle)**2) * front * math.exp(-((y-.38)/.17)**2)
-            z = 1.27 * (depth*cosine - rear + temple + front*(
+            z = 1.27 * (depth*cosine - rear + nape + temple + front*(
                 .078*bump(u,y,.503,.48,.063,.114)
                 + .038*(bump(u,y,.365,.523,.095,.085)+bump(u,y,.640,.523,.095,.085))
                 + .026*bump(u,y,.506,.718,.103,.079)
@@ -114,7 +117,7 @@ def make_geometry():
             rounded = (-.23*(u-.51)*lip, 0, .024*lip)
             blink = (0, (y-.402)*.72*eyelid, 0)
             weight = 0 if row == seam else jaw_weight(u,y,front)
-            geo.vertex((u-.5,.5-y,z),(u,y),moving,weight,rounded,blink,(.5+col/columns)%1)
+            geo.vertex((side_x,.5-y,z),(u,y),moving,weight,rounded,blink,(.5+col/columns)%1)
     for col in range(columns):
         index = seam*columns + col
         u = geo.uvs[index][0]
@@ -217,9 +220,9 @@ def add_nape_hair(geo):
             for col in range(15):
                 across = col/14
                 angle = side*(1.12 + 1.35*across + .20*t)
-                x = .009 + (.301-.056*t)*math.sin(angle)
+                x = .009 + (.284-.063*t-.067*t*t)*math.sin(angle)
                 y = .5 - (.715 + (.142-.012*math.cos(math.pi*across))*t)
-                z = (.221-.069*t)*math.cos(angle) - .007*t
+                z = (.217-.075*t-.054*t*t)*math.cos(angle) - .007*t
                 # Use a darker part of the hair atlas, above the photographed collar.
                 atlas_v = .715 + .068*t
                 current.append(geo.vertex((x,y,z),(.5,atlas_v),1,0,
@@ -236,8 +239,7 @@ def bake_surface():
     angle = (values - .5) * (2 * np.pi)
     height = values[:, None]
     rows = np.array(PROFILE)
-    left, right, depth = [np.interp(values, rows[:,0], rows[:,i])[:,None]
-                          for i in (1,2,3)]
+    left, right = [np.interp(values, rows[:,0], rows[:,i])[:,None] for i in (1,2)]
     x = (left+right)/2 + (right-left)/2*np.sin(angle)
     forward = np.cos(angle)
 
@@ -267,25 +269,24 @@ def bake_surface():
     side = pixels(ASSETS/"rig-side-references.webp")
     original = sample(front,x,height)
     direction = np.sign(np.sin(angle))
-    assumed_yaw = .55 * direction
-    projected = .5 + (x-.5)*np.cos(assumed_yaw) + depth*forward*np.sin(assumed_yaw)
-    side_u = (.5*(direction+1) + np.clip(.5 + (projected-.5)*1.14+direction*.023,.025,.975))/2
-    side_sample = sample(side,side_u,height)
-    temple = smooth(.17,.40,height)
-    fallback_x = np.where(direction < 0,.321-.051*temple,.685+.048*temple)
-    strand_u = fallback_x + direction*(.019*(1-forward)+.012*np.sin(angle*2))
-    strand = sample(front,strand_u,np.clip(height,.145,.81))
-    # The edge of the photograph also contains exposed ear and skin. Use
-    # only dark strands from this patch, filling the rest from the interior.
-    inner_u = np.where(direction < 0,.245,.757) + .016*np.sin(angle)
-    inner = sample(front,inner_u,np.clip(height,.223,.80))
-    strand_weight = 1-smooth(.29,.43,np.max(strand[:,:,:3],axis=-1))
-    fallback_hair = inner*(1-strand_weight[...,None]) + strand*strand_weight[...,None]
-    gray = np.linalg.norm(side_sample[:,:,:3]-[.72,.69,.66],axis=-1)
-    # Avoid transferring any eyes, lips, or background from the generated
-    # views. A fixed rest-space band supplies texture behind the temples.
-    dark = (1-smooth(.25,.46,np.max(side_sample[:,:,:3],axis=-1))) * smooth(.07,.17,gray)
-    hair = fallback_hair*(1-dark[...,None]) + side_sample*dark[...,None]
+    # Register the visible hair band independently in each reference.
+    # Coordinates run from the temple/ear edge to just inside the silhouette.
+    levels = [.08,.20,.35,.50,.65,.78,.89]
+    strip = .5 + .46*np.sin(2*angle + .4*np.sin(height*5))
+    left_inner = np.interp(values, levels, [.51,.61,.74,.795,.785,.74,.70])[:,None]
+    left_outer = np.interp(values, levels, [.65,.75,.82,.84,.84,.83,.78])[:,None]
+    right_inner = np.interp(values, levels, [.50,.39,.26,.215,.225,.26,.28])[:,None]
+    right_outer = np.interp(values, levels, [.35,.25,.18,.16,.16,.17,.22])[:,None]
+    v = .08 + height*.87
+    left_hair = sample(side, (left_outer+(left_inner-left_outer)*strip)/2, v)
+    right_hair = sample(side, .5+(right_outer+(right_inner-right_outer)*strip)/2, v)
+    mix_side = smooth(-.30,.30,np.sin(angle))
+    hair = left_hair*(1-mix_side[...,None]) + right_hair*mix_side[...,None]
+    # Fill exposed skin and light studio pixels with a safe strand sample.
+    # The median region of the front hair supplies a continuous fallback.
+    safe = sample(front, .217 + .018*np.sin(angle*2+height*3), .36+.46*height)
+    glare = smooth(.12,.27,np.max(hair[:,:,:3],axis=-1))
+    hair = hair*(1-glare[...,None]) + safe*glare[...,None]
     side_mask = 1-smooth(.06,.48,forward)
     # Preserve cheek landmarks including the eyes and nose in one texture.
     face = (1-smooth(.18,.26,np.abs(x-.5))) * smooth(.19,.29,height) * (1-smooth(.71,.85,height))
@@ -305,13 +306,11 @@ def bake_surface():
     crown_weight = 1-smooth(.13,.26,height)
     color = color*(1-crown_weight[...,None]) + crown*crown_weight[...,None]
 
-    # The generated side references contain face features in deep shadow.
-    # Fade them out on the rear hemisphere and sample a continuous hair-only
-    # strip instead. The same sample reaches both horizontal atlas edges.
+    # Behind both side cameras only the frontal hair strip has reliable color.
+    # Blend into one periodic back sample before the projections fold over.
     rear_u = .221 + .015*np.sin(angle) + .004*np.sin(3*angle + height*5)
-    rear_v = .36 + .47*height
-    rear_hair = sample(front,rear_u,rear_v)
-    rear_weight = 1-smooth(-.75,.16,forward)
+    rear_hair = sample(front,rear_u,.36+.47*height)
+    rear_weight = 1-smooth(-.82,-.22,forward)
     color = color*(1-rear_weight[...,None]) + rear_hair*rear_weight[...,None]
 
     # Mark captured background outside the face in UV space so the hairline
