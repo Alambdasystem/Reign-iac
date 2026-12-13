@@ -63,6 +63,15 @@ export function mouthOverlayGeometry(width, height) {
   };
 }
 
+export function speechBodyPose(clockMs, active) {
+  if (!active || !Number.isFinite(clockMs)) return {yaw: 0, pitch: 0, roll: 0, lean: 0};
+  const elapsed = Math.max(0, clockMs);
+  const rise = Math.min(1, elapsed/700);
+  const onset = rise*rise*(3-2*rise);
+  return {yaw: 3.8*onset*Math.sin(elapsed/1350), pitch: -1.6*onset,
+    roll: .8*onset*Math.sin(elapsed/2100), lean: .62*onset};
+}
+
 export function speechEnvelope(samples) {
   if (!samples?.length) return 0;
   let sum = 0;
@@ -312,7 +321,7 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     animation = null;
     if (dead || !loaded || (document.hidden && !initial)) return;
     layoutMouthMask();
-    if (now - lastPaint < 1000 / 30) { schedule(); return; }
+    if (now - lastPaint < 1000 / 30 - (rig ? 1 : 0)) { schedule(); return; }
     if (getPlaybackState) {
       try { setPlaybackState(getPlaybackState() || {active: false}, false); }
       catch { setPlaybackState({active: false}, false); }
@@ -357,17 +366,21 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     if (rig && maskWidth > 0 && maskHeight > 0) {
       const clipExpressions = Object.fromEntries(expressions.map(([key, weight]) => [EXPRESSIONS[key], weight]));
       const suppressPose = reducedMotion?.matches;
+      const body = speechBodyPose(playbackClock ?? now, speaking);
       rig.paint({
         ...clipExpressions,
-        yaw: suppressPose ? 0 : headYaw * 4,
-        pitch: suppressPose ? 0 : headNod * 4,
-        roll: suppressPose ? 0 : headTilt,
+        smoothPose: true,
+        reducedMotion: suppressPose,
+        yaw: suppressPose ? 0 : motion ? headYaw*3 : body.yaw,
+        pitch: suppressPose ? 0 : motion || !speaking ? headNod*2.3 : body.pitch,
+        roll: suppressPose ? 0 : motion || !speaking ? headTilt*.65 : body.roll,
+        lean: body.lean,
         // The volume envelope was tuned for the 2D atlas. Use a smaller
         // range for the physical jaw to avoid a wide opening on every vowel.
         open: speaking ? mouth * (motion ? 1 : .60) : 0,
         round: speaking ? motion?.mouthRound ?? 0 : 0,
         blink,
-      });
+      }, now);
       head?.hide();
       rigLayer.hidden = false;
       canvas.dataset.renderer = 'mesh-3d';

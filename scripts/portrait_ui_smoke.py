@@ -195,6 +195,39 @@ async def portrait_ui_smoke(owner_context, origin, evidence):
         }""")
         assert turns["error"] == 0 and min(turns["left"], turns["right"], turns["opposite"]) > 1500, turns
         assert turns["shoulders"] == 0, turns
+        hair = await page.evaluate("""async () => {
+            const {createHeadRig} = await import('/assets/avatar-head-rig.mjs');
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 448;
+            const head = await createHeadRig(canvas, new AbortController().signal, () => {});
+            try {
+                const gl = canvas.getContext('webgl');
+                const pixels = () => {
+                    const rgba = new Uint8Array(448 * 448 * 4);
+                    gl.readPixels(0, 0, 448, 448, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+                    return rgba;
+                };
+                return [-42, 42].map(yaw => {
+                    const pose = {yaw, pitch: 0, roll: 0, open: .75, round: .3, blink: 0};
+                    head.paint({...pose, yaw: 0, reducedMotion: true}, 0);
+                    head.paint(pose, 16);
+                    const trailing = pixels();
+                    for (let frame = 2; frame <= 100; frame++) head.paint(pose, frame * 16);
+                    const settled = pixels();
+                    let lower = 0, upper = 0;
+                    for (let i = 0; i < settled.length; i += 4) {
+                        if (settled[i] === trailing[i] && settled[i+1] === trailing[i+1]
+                            && settled[i+2] === trailing[i+2]) continue;
+                        if (i < 448 * 148 * 4) lower++;
+                        else upper++;
+                    }
+                    return {yaw, lower, upper, error: gl.getError()};
+                });
+            } finally {
+                head.destroy();
+            }
+        }""")
+        assert all(pose["error"] == 0 and pose["lower"] > 0 and pose["upper"] == 0 for pose in hair), hair
         await expect(rig).to_have_attribute("data-turn", "30.0")
         await page.locator("#speechRigTurn").fill("24")
         await page.locator("#speechDemoMode").select_option("timed")

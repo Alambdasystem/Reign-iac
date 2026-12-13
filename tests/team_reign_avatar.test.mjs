@@ -279,8 +279,25 @@ test('the bundled Blender rig has independent jaw weights and editable facial ta
     rounded ||= vertices[offset + 10] > .01;
     blink ||= Math.abs(vertices[offset + 12]) > .005;
   }
-  assert.deepEqual([...regions].sort(), [0,1,2,3,4]);
+  assert.deepEqual([...regions].sort(), [0,1,2,3,4,5]);
   assert.ok(movingJaw && rounded && blink);
+
+  const mouth = [], hair = [];
+  for (let offset = 0; offset < vertices.length; offset += 16) {
+    const point = vertices.subarray(offset, offset + 16);
+    if (point[7] === 1) mouth.push(point);
+    if (point[7] === 5) hair.push(point);
+  }
+  assert.ok(mouth.some(point => point[14] < .001 && point[10] > .01),
+    'the inner rim shares the lip-round deformation');
+  assert.ok(mouth.some(point => point[14] > .99 && point[6] > .8),
+    'the deep lower lining moves with the jaw');
+  assert.ok(mouth.some(point => point[14] > .99 && point[5] > .99),
+    'the deep upper lining stays with the skull');
+  assert.ok(hair.some(point => point[4] < .72) && hair.some(point => point[4] > .78),
+    'the nape layer spans the stationary roots and moving tips');
+  assert.ok(hair.every(point => point[5] > .99 && point[6] === 0),
+    'the hair follows the head and is independent of the jaw');
   assert.equal(rig.albedo.type,'image/png');
   assert.ok(rig.albedo.size > 10000);
   assert.equal(new Uint8Array(await rig.albedo.arrayBuffer())[25],6,'the baked PNG includes its silhouette alpha channel');
@@ -292,4 +309,26 @@ test('the 3D renderer keeps one surface texture and uses the real shaded dental 
   assert.match(source, /texture2D\(albedo,skinUV\)/);
   assert.doesNotMatch(source, /sideWeight|sideReferences|rig-side-references/);
   assert.match(source, /vec3\(\.83,\.775,\.69\)/, 'teeth use shaded ivory enamel');
+});
+
+test('3D head and hair easing is bounded and reaches a stable rest pose', async () => {
+  const {easeRigAngles} = await import('../services/ax/avatar-head-rig.mjs');
+  const target = [35, -8, 2];
+  let angles = [0, 0, 0];
+  const head = easeRigAngles(angles, target, 16, 85);
+  const hair = easeRigAngles(angles, target, 16, 130);
+  assert.ok(hair[0] > 0 && hair[0] < head[0] && head[0] < 35);
+  assert.deepEqual(easeRigAngles(angles, target, 2000, 85),
+    easeRigAngles(angles, target, 100, 85));
+  for (let i = 0; i < 90; i++) angles = easeRigAngles(angles, target, 16, 130);
+  assert.deepEqual(angles, target);
+});
+
+test('3D speech posture grows across a phrase and returns neutral when playback ends', async () => {
+  const {speechBodyPose} = await import('../services/ax/reign-avatar.js');
+  assert.deepEqual(speechBodyPose(0, true), {yaw: 0, pitch: -0, roll: 0, lean: 0});
+  assert.ok(speechBodyPose(350, true).lean < speechBodyPose(700, true).lean);
+  assert.equal(speechBodyPose(2000, true).lean, .62);
+  assert.ok(speechBodyPose(960, true).pitch < 0);
+  assert.deepEqual(speechBodyPose(2000, false), {yaw: 0, pitch: 0, roll: 0, lean: 0});
 });
