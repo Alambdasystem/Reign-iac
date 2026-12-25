@@ -463,9 +463,16 @@ async def join_page():
         "Content-Security-Policy": team_ax.TEAM_CSP, "X-Frame-Options": "DENY"})
 
 @app.post("/join")
+async def register_member(request: Request):
+    return await _sign_in(request, registering=True)
+
+
 @app.post("/login")
 async def login(request: Request):
-    registering = request.url.path == "/join"
+    return await _sign_in(request, registering=False)
+
+
+async def _sign_in(request: Request, *, registering: bool):
     if registering or request.headers.get("origin") is not None:
         same_origin(request)
     state = request.app.state.auth
