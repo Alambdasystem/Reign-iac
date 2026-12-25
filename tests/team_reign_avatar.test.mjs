@@ -279,7 +279,17 @@ test('the bundled Blender rig has independent jaw weights and editable facial ta
     rounded ||= vertices[offset + 10] > .01;
     blink ||= Math.abs(vertices[offset + 12]) > .005;
   }
-  assert.deepEqual([...regions].sort(), [0,1,2,3,4,5]);
+  assert.deepEqual([...regions].sort(), [0,1,2,3,4,5,6,7]);
+  let roots=0, tips=0;
+  for(let i=0;i<vertices.length;i+=16) if(vertices[i+7]===7) {
+    roots+=Number(vertices[i+15]===0); tips+=Number(vertices[i+15]===1);
+  }
+  assert.equal(roots,72*3); assert.equal(tips,roots);
+  const neck = [];
+  for (let i=0;i<vertices.length;i+=16) if (vertices[i+7]===6) neck.push(vertices.subarray(i,i+16));
+  assert.equal(neck.length,65*25);
+  assert.ok(neck.every(v=>v[5]===0 && v[6]===0),'neck is independent of jaw and skull skinning');
+  assert.ok(neck[24*65+16][0] < neck[16][0],'neck flares at the clavicles');
   assert.ok(movingJaw && rounded && blink);
 
   const mouth = [], hair = [];
@@ -304,11 +314,57 @@ test('the bundled Blender rig has independent jaw weights and editable facial ta
   assert.throws(() => readHeadRig(new ArrayBuffer(20)), /Invalid head asset/);
 });
 
-test('the 3D renderer keeps one surface texture and uses the real shaded dental geometry', () => {
+test('the 3D renderer anchors profile detail to the mesh and shades dental geometry', () => {
   const source = fs.readFileSync(new URL('../services/ax/avatar-head-rig.mjs', import.meta.url), 'utf8');
   assert.match(source, /texture2D\(albedo,skinUV\)/);
-  assert.doesNotMatch(source, /sideWeight|sideReferences|rig-side-references/);
+  assert.match(source, /rig-side-references\.webp/);
+  assert.match(source, /texture2D\(profiles,hairUV\)/);
+  assert.match(source, /hairMap = vec3\(lateral/);
   assert.match(source, /vec3\(\.83,\.775,\.69\)/, 'teeth use shaded ivory enamel');
+});
+
+test('phrase accents use only the opening cue and settle without repeated gestures', async () => {
+  const {phraseCue,phrasePose} = await import('../services/ax/reign-avatar.js');
+  assert.equal(phraseCue('Got it. I will check.'),'agree');
+  assert.equal(phraseCue('Right now the answer is no.'),'');
+  assert.equal(phraseCue('She said yes.'),'');
+  assert.equal(phraseCue('Let me think about it.'),'consider');
+  assert.equal(phraseCue('What if we change it?'),'invite');
+  assert.equal(phraseCue('Thanks.'),'welcome');
+  assert.ok(phrasePose('agree',225).pitch < -3);
+  assert.equal(phrasePose('correct',170).rest,1);
+  assert.ok(phrasePose('consider',390).yaw < -4);
+  for(const name of ['agree','correct','invite','welcome','consider'])
+    assert.ok(Object.values(phrasePose(name,900)).every(value=>value===0));
+});
+
+test('audio accents drive brows and head only on advancing playback', async () => {
+  const {createSpeechGestures} = await import('../services/ax/reign-avatar.js');
+  const motion = createSpeechGestures();
+  motion(1000,.8,true);
+  const peak = motion(1130,.55,true);
+  assert.ok(peak.brow > .3 && peak.pitch > 0 && peak.lean > 0);
+  assert.deepEqual(motion(1130,.1,true),peak);
+  for (const value of Object.values(motion(1140,0,false))) assert.equal(Math.abs(value),0);
+  assert.equal(motion(1270,0,true).brow,0);
+});
+
+test('hair layers lag independently, rebound, settle, and honor reduced motion', async () => {
+  const {createHairDynamics}=await import('../services/ax/avatar-head-rig.mjs');
+  const step=createHairDynamics();
+  assert.deepEqual(step([0,0,0],0),[0,0,0]);
+  const turn=step([22,0,0],70);
+  assert.ok(turn[2]<turn[1] && turn[1]<turn[0] && turn[0]<0);
+  let bounced=false, swing;
+  for(let i=0;i<150;i++) {
+    swing=step([22,0,0],16);
+    bounced ||= swing.some(v=>v>0);
+    assert.ok(swing.every(v=>Math.abs(v)<=1));
+  }
+  assert.ok(bounced);
+  assert.deepEqual(swing,[0,0,0]);
+  assert.deepEqual(step([-42,0,0],16,true),[0,0,0]);
+  assert.deepEqual(step([42,0,0],1000),[0,0,0]);
 });
 
 test('3D head and hair easing is bounded and reaches a stable rest pose', async () => {

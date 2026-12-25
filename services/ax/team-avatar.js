@@ -1,7 +1,7 @@
 /* The existing neural portrait follows the sound actually being played.
  * Mouth openness follows PCM energy, not phoneme prediction. Audio never waits
  * for portrait loading or model inference. */
-import { createReignAvatar, speechEnvelope } from '/assets/reign-avatar.js';
+import { createReignAvatar, speechEnvelope, phraseCue } from '/assets/reign-avatar.js';
 export { mixAxis, speechEnvelope } from '/assets/reign-avatar.js';
 
 export function audioOutputTime(context, now = performance.now()) {
@@ -55,7 +55,7 @@ export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
     const low = Math.floor(index), fraction = index - low;
     const level = active ? clip.envelope.values[low] * (1 - fraction) +
       clip.envelope.values[Math.min(low + 1, clip.envelope.values.length - 1)] * fraction : 0;
-    return {active, level, expression: clip.expression, clockMs: position * 1000,
+    return {active, level, expression: clip.expression, phrase: clip.phrase, clockMs: position * 1000,
       cueMs: clip.start * 1000, expressionSource: clip.expressionSource, segment: clip.segment};
   }
   const portrait = createReignAvatar({canvas, render3D: true,
@@ -85,12 +85,12 @@ export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
     stop(); livePlayback = {active: false, audioState: 'connecting'};
     portrait.setPlaybackState(livePlayback);
   }
-  function setLivePlayback(value = {}) {
+  function setLivePlayback(value = {}, segmentText) {
     // Incoming native WebRTC audio owns the same prepared portrait. An idle
     // live microphone must not erase another participant's cached room speech.
     if (!livePlayback && !value.active) return;
     if (!livePlayback) startLivePlayback();
-    livePlayback = {...value, active: value.active === true};
+    livePlayback = {...value, active: value.active === true, phrase: phraseCue(segmentText,value.expression)};
     portrait.setPlaybackState(livePlayback);
     if (livePlayback.active && !speaking) { speaking = true; status('speaking', 'REIGN is speaking live.'); }
     else if (!livePlayback.active && speaking) { speaking = false; status('ready', 'REIGN is listening.'); }
@@ -222,7 +222,7 @@ export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
         const annotated = segment.annotated !== false && ['neutral', 'warm', 'thoughtful', 'concerned'].includes(segment.expression);
         clip = {start, duration: buffer.duration, position: audioOutputTime(audioContext), envelope,
           expression: annotated ? segment.expression : 'neutral', expressionSource: annotated ? 'response-segment' : 'neutral',
-          text: segment.text, segment: index + 1, ended: false};
+          text: segment.text, phrase: phraseCue(segment.text,segment.expression), segment: index + 1, ended: false};
         await new Promise(resolve => {
           finishAudio = resolve;
           source.onended = () => {

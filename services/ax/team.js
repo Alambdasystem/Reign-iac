@@ -82,14 +82,14 @@ export function createTeamWorkspace(deps = {}) {
     },
     onUserSpeechStart() { avatar.startLivePlayback?.(); },
     onUserSpeechEnd() { if (usable()) avatar.acknowledgeSpeechEnd?.(); },
-    onOutputLevel(level, playback) {
+    onOutputLevel(level, playback, segmentText) {
       const active = usable() && playback?.active === true;
       avatar.setLivePlayback?.({active, level: active ? level : 0,
         expression: active && playback.expressionSource === 'model' ? playback.expression : 'neutral',
         expressionSource: active && playback.expressionSource === 'model' ? 'response-segment' : 'neutral',
         clockMs: (playback?.mediaTime || 0) * 1000, cueMs: playback?.cueMs || 0,
         segment: active ? playback.segmentIndex || 0 : 0,
-        audioState: playback?.meterState || 'unavailable'});
+        audioState: playback?.meterState || 'unavailable'}, active ? segmentText : undefined);
     }});
   const sharedBrowser = (deps.createBrowser || createTeamBrowser)({api: request, document: doc, window: win, timers: clock});
   const camera = (deps.createCamera || createTeamCamera)({video: $('cameraPreview'), document: doc,
@@ -382,6 +382,7 @@ export function createTeamWorkspace(deps = {}) {
     const generation = ++state.roomGeneration; state.editorGeneration++;
     stopRoomPolling(); releasePresence(previousRoom, previousConnection);
     state.roomId = roomId; state.connectionId = null; state.loadingRoom = true;
+    $('roomView').dispatchEvent?.(new Event('roomchange'));
     state.editor = null; state.events = new Map(); state.seq = 0; state.documents = []; state.presence = [];
     $('roomView').hidden = true; $('roomEmpty').hidden = false;
     $('roomEmpty').querySelector('h3').textContent = 'Opening your saved room…';

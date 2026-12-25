@@ -72,6 +72,61 @@ export function speechBodyPose(clockMs, active) {
     roll: .8*onset*Math.sin(elapsed/2100), lean: .62*onset};
 }
 
+// Audio-clock envelope follower. Fast attacks articulate syllables, while a
+// slower baseline and refractory period pick accents for the head and brows.
+// Only verified segment openings have an audible time anchor. Never guess
+// a word time from transcript length or react to another participant's words.
+export function phraseCue(text, expression) {
+  const start = typeof text === 'string' ? text.slice(0,90).trim().toLowerCase() : '';
+  if (/^(actually|correction|let me correct|i was wrong|not quite)\b/.test(start)) return 'correct';
+  if (/^(let me (think|check)|hmm|i wonder|i think|let’s see|let's see)\b/.test(start)) return 'consider';
+  if (/^(what if|could you|how about|would you|do you|can we)\b/.test(start)) return 'invite';
+  if (expression === 'concerned') return 'consider';
+  if (/^(yes|exactly|got it|absolutely|right|that’s right|that's right)(?:[.,!…\s]|$)/.test(start)
+    && !/^right (now|away|here|there)\b/.test(start)) return 'agree';
+  if (/^(thanks|thank you|glad to|happy to|good morning|welcome back)\b/.test(start)) return 'welcome';
+  return '';
+}
+
+export function phrasePose(cue, elapsed) {
+  const beat = (start,length) => elapsed>start && elapsed<start+length
+    ? Math.sin(Math.PI*(elapsed-start)/length)**2 : 0;
+  const first = beat(0,460), long = beat(35,780);
+  const pose = {yaw:0,pitch:0,roll:0,lean:0,warm:0,brow:0,rest:0};
+  if (cue === 'agree') Object.assign(pose,{pitch:-3.8*first+1.4*beat(320,330),warm:.26*long,rest:first});
+  if (cue === 'welcome') Object.assign(pose,{warm:.73*long,roll:-1.6*long,lean:.26*long});
+  if (cue === 'invite') Object.assign(pose,{roll:2.1*long,brow:.48*first,lean:.34*long});
+  if (cue === 'consider') Object.assign(pose,{yaw:-5*long,roll:-1.3*long,brow:.28*long,rest:long});
+  if (cue === 'correct') Object.assign(pose,{rest:1-Math.min(1,Math.max(0,elapsed-300)/300),pitch:-1.6*beat(315,420)});
+  return pose;
+}
+
+export function createSpeechGestures() {
+  let time, baseline, energy, lastBeat, direction, strength;
+  function reset() {
+    time = null; baseline = energy = strength = 0; lastBeat = -Infinity; direction = -1;
+  }
+  reset();
+  return (ms, level, active) => {
+    if (!active || !Number.isFinite(ms) || ms < time || ms-time > 450) reset();
+    const value = active && Number.isFinite(ms) && Number.isFinite(level) ? Math.min(.9,Math.max(0,level)) : 0;
+    const dt = time === null ? 33 : Math.min(100,ms-time);
+    time = Number.isFinite(ms) ? ms : null;
+    if (dt > 0 && value > .15 && value > baseline+.095 && ms-lastBeat > 430) {
+      lastBeat = ms;
+      strength = Math.min(1,(value-baseline)*1.8);
+      direction *= -1;
+    }
+    baseline += (value-baseline)*(1-Math.exp(-dt/380));
+    energy += (value-energy)*(1-Math.exp(-dt/115));
+    const age = ms-lastBeat;
+    const pulse = duration => age >= 0 && age < duration ? strength*Math.sin(Math.PI*age/duration)**2 : 0;
+    return {yaw: direction*4.8*pulse(620), pitch: 2.9*pulse(310)-1.6*energy,
+      roll: direction*1.1*pulse(490), lean: .74*energy,
+      brow: .53*pulse(245), round: .38*Math.min(1,energy*3)*Math.max(0,1-energy*1.8)};
+  };
+}
+
 export function speechEnvelope(samples) {
   if (!samples?.length) return 0;
   let sum = 0;
@@ -260,6 +315,8 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
   let playbackClock = null, lastPlaybackClock = null, expressionClock = false;
   let expressionSource = 'neutral', segment = 0, expressionProgress = 1, headYaw = 0;
   let motion = null, nodStartedAt = -Infinity;
+  const gestures = createSpeechGestures();
+  let cue = '', cueStart = 0, lastCue = -Infinity, cueClock = -Infinity;
   const bounded = (value, min, max) => Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : 0;
   let maskWidth = -1, maskHeight = -1, maskReady = false;
   function layoutMouthMask() {
@@ -366,7 +423,13 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     if (rig && maskWidth > 0 && maskHeight > 0) {
       const clipExpressions = Object.fromEntries(expressions.map(([key, weight]) => [EXPRESSIONS[key], weight]));
       const suppressPose = reducedMotion?.matches;
-      const body = speechBodyPose(playbackClock ?? now, speaking);
+      const body = gestures(playbackClock ?? now, desired, speaking && !motion && !suppressPose);
+      const accent = phrasePose(speaking && !motion && !suppressPose ? cue : '', playbackClock-cueStart);
+      for (const key of ['yaw','pitch','roll','lean']) {
+        body[key] = body[key]*(1-accent.rest)+accent[key];
+      }
+      clipExpressions.warm = Math.min(1,(clipExpressions.warm || 0)+accent.warm);
+      clipExpressions.thoughtful = Math.min(1,(clipExpressions.thoughtful || 0)+body.brow*(1-accent.rest)+accent.brow);
       rig.paint({
         ...clipExpressions,
         smoothPose: true,
@@ -378,7 +441,7 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
         // The volume envelope was tuned for the 2D atlas. Use a smaller
         // range for the physical jaw to avoid a wide opening on every vowel.
         open: speaking ? mouth * (motion ? 1 : .60) : 0,
-        round: speaking ? motion?.mouthRound ?? 0 : 0,
+        round: speaking ? motion?.mouthRound ?? body.round : 0,
         blink,
       }, now);
       head?.hide();
@@ -444,6 +507,19 @@ export function createReignAvatar({canvas, onStatus = () => {}, getSpeechLevel =
     if (dead) return;
     speaking = value.active === true;
     if (speaking) nodStartedAt = -Infinity;
+    if (!speaking) cue = '';
+    if (speaking && Number.isFinite(value.cueMs) && Number.isFinite(value.clockMs)) {
+      if (value.clockMs < cueClock) lastCue = -Infinity;
+      cueClock = value.clockMs;
+      if (value.cueMs !== cueStart || !cue) {
+        cueStart = value.cueMs;
+        cue = '';
+        if (value.phrase && (cueStart === lastCue || cueStart-lastCue >= 1400)) {
+          cue = value.phrase;
+          lastCue = cueStart;
+        }
+      }
+    } else { cue = ''; }
     motion = speaking && value.motion ? {
       mouthOpen: bounded(value.motion.mouthOpen, 0, .9),
       mouthRound: bounded(value.motion.mouthRound, 0, 1),
