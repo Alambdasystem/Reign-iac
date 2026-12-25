@@ -151,7 +151,7 @@ export function readHeadRig(bytes) {
     const flare=Math.max(0,(t-.57)/.43)**2;
     const x=Math.sin(angle)*(.147+.068*flare+.016*(1-t)**3);
     const z=Math.cos(angle)*(.089+.067*flare)-.030-.072*(1-t)**2;
-    const v=.552+.399*t-.078*flare*Math.sin(angle)**2;
+    const v=.552+.377*t-.056*flare*Math.sin(angle)**2;
     vertices.push(x,.5-v,z,.5+.112*Math.sin(angle),v,0,0,6,0,0,0,0,0,0,col/64,t);
     if (row && col) {
       const k=neck+row*65+col;
@@ -230,7 +230,8 @@ void main() {
     float swing=mix(hairSwing.x,hairSwing.y,smoothstep(.0,.64,seed));
     swing=mix(swing,hairSwing.z,smoothstep(.50,1.,seed));
     vec3 lock=rotateHead(point);
-    float tip=t*t*(1.25-.25*t);
+    float tip=t*t*(1.25-.25*t)*smoothstep(.69,.81,.5-point.y);
+    swing *= smoothstep(.69,.81,.5-point.y);
     lock.x+=tip*(swing*(.026+.013*seed)+hairLag.y*.001*side);
     lock.x+=side*.030*tip*(1.-smoothstep(.0,.68,abs(pose.x)));
     lock.y+=tip*(.013*abs(swing)+.0016*hairLag.y);
@@ -341,7 +342,7 @@ void main() {
     // In rest space the face and collar stay outside the deformation mask.
     float atlasAngle = (surface.x - .5) * 6.2831853;
     float side = 1.-smoothstep(.52,.79,cos(atlasAngle));
-    float ends = smoothstep(.57,.88,uv.y);
+    float ends = smoothstep(.70,.88,uv.y);
     float tip = material > 4.5 ? smoothstep(.716,.783,uv.y)
       : ends*max(side,smoothstep(.72,.89,uv.y)*step(.18,abs(uv.x-.509)));
     float bundle = .5+.5*sin(11.*atlasAngle+2.*uv.y);
@@ -359,7 +360,7 @@ void main() {
     p.z += upper*(bodyLean*.060+pose.y*.082);
     p.y -= torso*point.x*.056*(1.-upper);
   } else if (abs(material - 4.) < .25) {
-    float shoulder = smoothstep(.60,.84,uv.y)*(1.-smoothstep(.90,1.,uv.y));
+    float shoulder = smoothstep(.68,.84,uv.y)*(1.-smoothstep(.86,.92,uv.y));
     float falloff = 1.-smoothstep(.34,.5,abs(point.x));
     p.x += torso * .036 * shoulder * falloff;
     p.y -= torso * point.x * .056 * shoulder;
@@ -488,7 +489,7 @@ void main() {
     vec2 collarUV = vec2(gl_FragCoord.x/frameSize.x,1.-gl_FragCoord.y/frameSize.y);
     float farSide = (collarUV.x-.5)*sign(pose.x);
     float nape = smoothstep(.048,.12,farSide)*(1.-smoothstep(.19,.223,farSide))
-      *smoothstep(.59,.74,collarUV.y)*(1.-smoothstep(.85,.94,collarUV.y));
+      *smoothstep(.59,.74,collarUV.y)*(1.-smoothstep(.85,.92,collarUV.y));
     plate = mix(plate,texture2D(profiles,vec2(offset+.5*collarUV.x,collarUV.y)).rgb,nape*view);
     gl_FragColor = vec4(plate,1.);
     return;
@@ -678,7 +679,7 @@ export async function createHeadRig(canvas, signal, unavailable) {
         gl.uniform3f(pose, radians(frame.yaw), radians(frame.pitch), radians(frame.roll));
         gl.uniform2f(hairLag, ...lag);
         gl.uniform3fv(hairSwing,swing);
-        gl.uniform1f(torso, frame.reducedMotion ? 0 : Math.sin(radians(hairAngles[0])));
+        gl.uniform1f(torso, frame.reducedMotion || !frame.smoothPose ? 0 : Math.sin(radians(hairAngles[0])));
         gl.uniform1f(bodyLean, lean);
         gl.uniform3f(face, frame.open, frame.round, frame.blink || 0);
         gl.uniform3f(expression, frame.warm || 0, frame.thoughtful || 0, frame.concerned || 0);

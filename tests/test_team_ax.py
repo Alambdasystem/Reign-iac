@@ -192,6 +192,37 @@ class TeamAXTests(unittest.TestCase):
         self.store.disable_member(self.owner, self.member["id"])
         self.assertEqual(len(self.client.get(path).json()["skills"]), 3)
 
+    def test_invitation_is_one_use_and_workspace_only(self):
+        self.login("owner", OWNER_PASSWORD)
+        path = "/api/team/invitations"
+        self.assertEqual(self.client.post(path).status_code, 403)
+        link = self.client.post(path, headers=self.csrf()).json()["invite"]
+        self.client.cookies.clear()
+        data = {"token": link, "username": "team-tester", "display_name": "Team tester",
+                "password": "synthetic-password-for-join-only"}
+        headers = {"Origin": ORIGIN}
+        self.assertEqual(self.client.post("/join", json=data).status_code, 403)
+        self.assertEqual(self.client.post("/join", headers=headers, json={**data, "role":"owner"}).status_code, 401)
+        result = self.client.post("/join", headers=headers, json=data)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["landing_path"], "/team")
+        self.assertFalse(result.json()["capabilities"]["avatar_lab"])
+        self.assertEqual(self.client.get("/team").status_code, 200)
+        member = self.client.get("/api/team").json()["me"]
+        self.assertTrue(member["workspace_only"])
+        for route in ("/avatar-lab", "/genesis", "/training", "/nodes", "/rewards", "/api/chat",
+                      "/api/accounts", "/api/voiceover/capabilities", "/api/connections/catalog",
+                      "/api/team/members", "/api/team/invitations"):
+            self.assertEqual(self.client.get(route).status_code, 403, route)
+        self.assertEqual(self.client.post(path, headers=self.csrf()).status_code, 403)
+        self.assertEqual(self.client.post("/join", headers=headers,
+            json={**data, "username":"replay"}).status_code, 401)
+        self.client.cookies.clear()
+        self.login(data["username"], data["password"])
+        self.assertEqual(self.client.get("/avatar-lab").status_code, 403)
+        self.store.disable_member(self.owner, member["id"])
+        self.assertIn(self.client.get("/api/team").status_code, (401,403))
+
     def test_employee_login_profile_and_protected_page_keep_local_owner_and_avatar_accounts(self):
         self.login(" FIXTURE-EMPLOYEE ")
         profile = self.client.get("/api/me").json()

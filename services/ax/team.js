@@ -232,7 +232,8 @@ export function createTeamWorkspace(deps = {}) {
         const access = element('button', 'quiet', member.console_access ? 'Remove console access' : 'Grant REIGN + Genesis');
         access.type = 'button'; access.disabled = state.memberBusy;
         access.addEventListener('click', () => setConsoleAccess(member, !member.console_access));
-        row.append(access);
+        if (!member.workspace_only) row.append(access);
+        else text.append(element('small','','Workspace only'));
         const revoke = element('button', 'danger', 'Revoke access'); revoke.type = 'button'; revoke.disabled = state.memberBusy;
         revoke.addEventListener('click', () => revokeMember(member)); row.append(revoke);
       }
@@ -335,6 +336,9 @@ export function createTeamWorkspace(deps = {}) {
       if (state.closed || state.accessLost) return;
       if (!profile.workspace?.id || !profile.me?.id) throw Error('The workspace profile could not be verified.');
       state.profile = profile; state.capabilities = profile.capabilities || {};
+      if (profile.me.workspace_only) {
+        for (const node of doc.querySelectorAll('a[href="/avatar-lab"],[data-provider-picker]')) node.hidden=true;
+      }
       Object.assign(callMe, profile.me);
       state.members = Array.isArray(profile.members) ? profile.members : [];
       state.rooms = Array.isArray(profile.rooms) ? profile.rooms : [];
@@ -1082,6 +1086,35 @@ export function createTeamWorkspace(deps = {}) {
   listen($('reloadDocument'), 'click', () => { if (state.editor?.id && (!state.editor.dirty || confirm('Discard this local draft and load the latest saved version?'))) void openDocument(state.editor.id, {reload: true}); });
   listen($('manageMembersButton'), 'click', () => { if (owner()) openDialog('membersDialog'); });
   listen($('closeMembers'), 'click', () => closeDialog('membersDialog'));
+  if ($('newInvite')) {
+    const clearInvite = () => {
+      $('inviteURL').value=''; $('inviteURL').hidden=true;
+      $('copyInvite').hidden=true; notice('inviteState','');
+    };
+    listen($('membersDialog'),'close',clearInvite);
+    async function manageInvite(revoke) {
+      if (!owner() || state.closed || state.accessLost || $('newInvite').disabled) return;
+      if (revoke && !confirm('Revoke all unused links? Existing accounts will stay active.')) return;
+      clearInvite();
+      $('newInvite').disabled=$('cancelInvites').disabled=true;
+      try {
+        const result=await request('/api/team/invitations',revoke?'DELETE':'POST');
+        if (!$('membersDialog').open || state.closed || state.accessLost || state.loggingOut) return;
+        if (revoke) {notice('inviteState','Unused links revoked.');return;}
+        if (!/^[A-Za-z0-9_-]{43}$/.test(result.invite)) throw Error('Link creation failed.');
+        $('inviteURL').value=win.location.origin+'/join#'+result.invite;
+        $('inviteURL').hidden=$('copyInvite').hidden=false;
+        notice('inviteState','Copy now. The link disappears when you close this panel.');
+      } catch(error) { notice('inviteState',error.message,true); }
+      finally { $('newInvite').disabled=$('cancelInvites').disabled=false; }
+    }
+    listen($('newInvite'),'click',()=>void manageInvite(false));
+    listen($('cancelInvites'),'click',()=>void manageInvite(true));
+    listen($('copyInvite'),'click',async()=>{
+      try { await win.navigator.clipboard.writeText($('inviteURL').value); notice('inviteState','Copied. Send privately to one teammate.'); }
+      catch { $('inviteURL').select(); notice('inviteState','Copy the selected link.'); }
+    });
+  }
   listen($('memberCreateForm'), 'submit', createMember);
   listen($('refreshMembers'), 'click', () => void refreshMembers());
   listen($('closeCredential'), 'click', () => closeDialog('credentialDialog'));

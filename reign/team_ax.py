@@ -32,7 +32,7 @@ def failure(status=503, detail="The team workspace is temporarily unavailable.")
 def employee_identity(value):
     try:
         data = value["identity"]
-        if not isinstance(data, dict) or set(data) != {
+        if not isinstance(data, dict) or type(data.get("workspace_only", False)) is not bool or set(data)-{"workspace_only"} != {
             "id", "username", "display_name", "role", "credential_revision"
         }:
             raise ValueError()
@@ -48,7 +48,7 @@ def employee_identity(value):
                 or not 1 <= data["credential_revision"] < 2**31):
             raise ValueError()
         return ax_auth.Identity(data["username"], data["display_name"], "employee",
-                                str(data["credential_revision"]), uid)
+                                str(data["credential_revision"]), uid, data.get("workspace_only", False))
     except (ValueError, TypeError, KeyError, AttributeError):
         raise failure() from None
 
@@ -68,6 +68,8 @@ class TeamBridge:
                 timeout=10, follow_redirects=False)
         except (httpx.HTTPError, TimeoutError):
             raise failure() from None
+        if path == "/internal/team/register" and response.status_code in {409, 422, 429}:
+            raise failure(response.status_code, "Check your account details or try a different username.")
         if response.status_code in {401, 403, 404}:
             raise ax_auth.InvalidCredentials()
         if response.status_code != 200 or len(response.content) > 8192:
@@ -78,7 +80,7 @@ class TeamBridge:
             raise failure() from None
 
     async def console_access(self, session):
-        if session.identity.role != "employee" or not session.identity.user_id:
+        if session.identity.workspace_only or session.identity.role != "employee" or not session.identity.user_id:
             return False
         if not enabled():
             raise failure()
