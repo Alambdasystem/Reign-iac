@@ -146,6 +146,7 @@ class Identity:
     role: str
     revision: str
     user_id: str = ""
+    workspace_only: bool = False
 
 
 def employee_candidate(username, password):
@@ -300,7 +301,7 @@ def profile(session):
             "display_name": identity.display_name, "role": identity.role,
             "landing_path": "/" if owner else "/team" if identity.role == "employee" else
                             "/nodes" if node_manager else "/avatar-lab",
-            "capabilities": {"avatar_lab": not node_manager, "managed_browser": owner,
+            "capabilities": {"avatar_lab": not node_manager and not identity.workspace_only, "managed_browser": owner,
                              "external_computer": False, "voice": owner, "ai_chat": owner,
                              **({"node_management": True} if node_manager else {})}}
 

@@ -405,13 +405,17 @@ def install(app, authorize):
     app.state.team_service_authorize = authorize
     app.add_exception_handler(TeamError, error_response)
 
+    @app.post("/internal/team/register")
     @app.post("/internal/team/authenticate")
     async def authenticate(request: Request):
         authorize(request); runtime = get_runtime(request)
         runtime.admit_login(); reserved = True
         try:
-            value = await body(request, {"username", "password"}, {"username", "password"}, 4096)
-            work = asyncio.create_task(asyncio.to_thread(runtime.store.authenticate, value["username"], value["password"]))
+            registering = request.url.path == "/internal/team/register"
+            names = {"username", "password"} | ({"display_name", "token"} if registering else set())
+            value = await body(request, names, names, 4096)
+            action = runtime.store.register if registering else runtime.store.authenticate
+            work = asyncio.create_task(asyncio.to_thread(action, **value))
             try: identity = await asyncio.shield(work)
             except asyncio.CancelledError:
                 def release(done):
@@ -460,6 +464,13 @@ def install(app, authorize):
         update = await body(request, keys, keys, 16000)
         saved = await asyncio.to_thread(get_runtime(request).store.personal_skills, actor, update)
         return reply(saved)
+
+    @app.post("/api/team/invitations")
+    @app.delete("/api/team/invitations")
+    async def invitations(request: Request):
+        actor = await require_actor(request)
+        if actor["role"] != "owner": raise TeamError("team_owner_required")
+        return reply(await asyncio.to_thread(get_runtime(request).store.invitations, actor, request.method == "DELETE"))
 
     @app.post("/api/team/members")
     async def create_member(request: Request):

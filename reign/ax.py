@@ -456,9 +456,24 @@ async def workspace_status(request: Request):
     return JSONResponse((await core("GET", "/api/readyz")).json(),
                         headers={"Cache-Control": "no-store"})
 
+@app.get("/join")
+async def join_page():
+    return FileResponse(ASSETS / "join.html", headers={
+        **team_ax.NO_STORE, "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": team_ax.TEAM_CSP, "X-Frame-Options": "DENY"})
+
+@app.post("/join")
+async def register_member(request: Request):
+    return await _sign_in(request, registering=True)
+
+
 @app.post("/login")
 async def login(request: Request):
-    if request.headers.get("origin") is not None:
+    return await _sign_in(request, registering=False)
+
+
+async def _sign_in(request: Request, *, registering: bool):
+    if registering or request.headers.get("origin") is not None:
         same_origin(request)
     state = request.app.state.auth
     reserved = False
@@ -478,11 +493,16 @@ async def login(request: Request):
             data = json.loads(body)
         except (ValueError, UnicodeError):
             raise ax_auth.InvalidCredentials() from None
-        if (not isinstance(data, dict) or set(data) - {"username", "password"}
+        fields = {"username", "password", "display_name", "token"} if registering else {"username", "password"}
+        if (not isinstance(data, dict) or set(data) - fields or (registering and set(data) != fields)
                 or "password" not in data):
             raise ax_auth.InvalidCredentials()
         remote = team_ax.enabled() and ax_auth.employee_candidate(data.get("username", ""), data["password"])
+        if registering and (not remote or not isinstance(data["token"], str) or
+                            not ax_auth.TOKEN.fullmatch(data["token"])):
+            raise ax_auth.InvalidCredentials()
         work = asyncio.create_task(
+            team.directory("/internal/team/register", data) if registering else
             team.authenticate(data.get("username", ""), data["password"]) if remote else
             asyncio.to_thread(ax_auth.authenticate, data.get("username", ""), data["password"]))
         try:
@@ -1426,6 +1446,13 @@ async def avatar_scope(request: Request, call_next):
             session = None
         if session is not None and session.identity.role != "owner":
             path = request.url.path
+            if session.identity.workspace_only:
+                allowed = path in {"/", "/team", "/logout", "/api/me", "/api/team", "/login", "/join"} or (
+                    path.startswith("/api/team/") and not path.startswith(("/api/team/members", "/api/team/invitations"))
+                ) or (request.method in {"GET","HEAD"} and path.startswith("/assets/") and
+                      not path.endswith(".html") and not path.startswith("/assets/avatar-assets/"))
+                if not allowed:
+                    return JSONResponse({"detail": "Workspace only"}, status_code=403, headers=team_ax.NO_STORE)
             if session.identity.role == "node_manager":
                 node_read = request.method in {"GET", "HEAD"}
                 node_route = (

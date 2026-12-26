@@ -45,6 +45,23 @@ class TeamStoreTests(unittest.TestCase):
             self.assertNotIn(secret.encode(), raw)
         self.assertEqual((Path(self.temp.name) / DATABASE_NAME).stat().st_mode & 0o077, 0)
 
+    def test_invite_lifecycle(self):
+        self.assert_code("team_owner_required", self.store.invitations, self.member)
+        token = self.store.invitations(self.owner)["invite"]
+        self.assertNotIn(token.encode(), (Path(self.temp.name) / DATABASE_NAME).read_bytes())
+        self.assert_code("invalid_team_request", self.store.register, token, "tester", "Tester", "short")
+        self.assert_code("member_exists", self.store.register, token, "fixture-employee", "Tester", self.password)
+        account = self.store.register(token, "tester", "Tester", self.password)
+        self.assertTrue(account["workspace_only"])
+        self.assert_code("team_owner_required", self.store.set_console_access, self.owner, account["id"], True)
+        self.assert_code("invalid_credentials", self.store.register, token, "tester2", "Tester", self.password)
+        token = self.store.invitations(self.owner)["invite"]
+        self.store.invitations(self.owner, revoke=True)
+        self.assert_code("invalid_credentials", self.store.register, token, "tester2", "Tester", self.password)
+        token = self.store.invitations(self.owner)["invite"]
+        with patch.object(self.store, "clock", return_value=self.store.clock()+86401):
+            self.assert_code("invalid_credentials", self.store.register, token, "tester2", "Tester", self.password)
+
     def test_console_grant_is_per_member_mac_bound_and_revocable(self):
         self.assertFalse(self.store.console_access(self.member["id"], self.member["credential_revision"]))
         self.assert_code("team_owner_required", self.store.set_console_access, self.member, self.member["id"], True)

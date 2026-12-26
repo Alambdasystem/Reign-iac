@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Join Workspace · REIGN</title>
+<link rel="stylesheet" href="/assets/join.css"><script defer src="/assets/join.js"></script>
+</head><body><main>
+<header><img width="58" height="58" src="/assets/team-avatar-assets/idle-portrait.png" alt=""><strong>REIGN<br>Workspace</strong></header>
+<h1>Join your team</h1>
+<p>You’ll join a shared workspace. Members can see the room history, documents and messages you share with REIGN.</p>
+<form id="join" hidden method="post" action="/join">
+<label>Your name<input required name="display_name" autocomplete="name" maxlength="80"></label>
+<label>Username<input required name="username" pattern="[a-z][a-z0-9_.\-]{0,63}" maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="nameHint"></label>
+<small id="nameHint">Start with a lowercase letter. You can also use numbers, dots, dashes and underscores.</small>
+<label>Password<input required name="password" type="password" autocomplete="new-password" minlength="15" maxlength="128" aria-describedby="passHint"></label>
+<small id="passHint">Use at least 15 characters. A passphrase works well.</small>
+<button>Create account and enter Workspace</button>
+</form>
+<p role="status" id="status">Ask the workspace owner for a one-use invitation link. Links expire after 24 hours.</p>
+<footer>Already a member? <a href="/?next=%2Fteam">Sign in</a></footer>
+</main></body></html>

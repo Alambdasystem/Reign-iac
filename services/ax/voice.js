@@ -73,7 +73,9 @@
     function emitOutput(level = 0) {
       measuredOutput = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0;
       const playback = playbackSnapshot();
-      deps.onOutputLevel?.(measuredOutput, {...playback, active: playback.outputActive});
+      // Keep the verified line out of telemetry and state snapshots.
+      const line = speech?.expressionStarted ? speech.segments[speech.index]?.text : undefined;
+      deps.onOutputLevel?.(measuredOutput, {...playback, active: playback.outputActive}, line);
     }
     function update(change) {
       state = {...state, ...change, queueLength: pending.length, delegating: !!activeTurn};

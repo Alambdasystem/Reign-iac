@@ -223,6 +223,24 @@ function assertPreserved(h, original) {
 }
 const snapshotMedia = h => h.mediaNodes.map(node => ({node, stream: node.srcObject, currentTime: node.currentTime}));
 
+test('agent replies are explicit and scoped to this room', () => {
+  const h = harness(), input=h.node('messageInput'), sent=[];
+  h.node('chatForm').requestSubmit = button => sent.push(button.id);
+  h.node('chatAgent').click();
+  assert.equal(h.controller.getMode(),'split');
+  input.emit('keydown',{key:'Enter',isComposing:true});
+  input.emit('keydown',{key:'Enter',shiftKey:true});
+  input.emit('keydown',{key:'Enter'});
+  h.node('askReign').disabled=true;
+  input.emit('keydown',{key:'Enter'});
+  h.node('roomView').emit('roomchange');
+  input.emit('keydown',{key:'Enter'});
+  assert.deepEqual(sent,['askReign']);
+  assert.equal(h.node('chatRoom').getAttribute('aria-pressed'),'true');
+  assert.equal(h.clicks.size,0);
+  h.controller.destroy();
+});
+
 test('view thresholds clamp invalid input and choose the three supported sizes', () => {
   for (const value of [-1, 0, .249, NaN, undefined, Infinity]) assert.equal(callspaceModeForProgress(value), 'chat');
   for (const value of [.25, .5, .749]) assert.equal(callspaceModeForProgress(value), 'split');

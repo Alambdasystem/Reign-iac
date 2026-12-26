@@ -156,7 +156,37 @@ export function createCallspaceWorkspace(deps = {}) {
   move($('messageStatus'), feedback);
   move($('retryMessage'), feedback);
   dockRow.append(endButton, micButton, composer);
-  dock.append(feedback, dockRow);
+  // The room transcript is shared, even when REIGN responds.
+  const destinations = element('div','callspace-destinations','callspaceDestinations');
+  const roomChoice = textButton('chatRoom','Room',()=>chooseReply(false));
+  const agentChoice = textButton('chatAgent','Room + REIGN',()=>chooseReply(true));
+  const groupChoice = textButton('chatGroup','Join call',()=>{
+    const target = visible($('leaveCall')) ? $('leaveCall') : $('joinCall');
+    if (available(target)) target.click();
+  });
+  destinations.append(roomChoice,agentChoice,groupChoice);
+  let agentReply = false;
+  function chooseReply(ask, focus=true) {
+    agentReply = ask;
+    composer.dataset.reply = ask ? 'agent' : 'room';
+    roomChoice.setAttribute('aria-pressed',String(!ask));
+    agentChoice.setAttribute('aria-pressed',String(ask));
+    input.placeholder = ask ? 'Ask REIGN in this room' : 'Message the room';
+    if (focus) {
+      if (ask && !groupView) setMode('split');
+      input.focus({preventScroll:true});
+    }
+  }
+  chooseReply(false,false);
+  listen(input,'keydown',event=>{
+    if (event.key !== 'Enter' || event.isComposing || event.shiftKey || event.altKey) return;
+    if (!event.ctrlKey && !event.metaKey && !agentReply) return;
+    const submitter = $(agentReply ? 'askReign' : 'sendMessage');
+    event.preventDefault();
+    if (available(submitter) && input.value.trim()) form.requestSubmit(submitter);
+  });
+  listen(roomView,'roomchange',()=>chooseReply(false,false));
+  dock.append(feedback, destinations, dockRow);
   roomView.append(dock);
   created.push(dock);
 
@@ -371,7 +401,7 @@ export function createCallspaceWorkspace(deps = {}) {
     for (const key of ['x', 'y', 'w', 'h', 'r']) frame[key] = from[key] + (to[key] - from[key]) * mix;
     for (const [key, value] of Object.entries(frame)) shell.style.setProperty(`--callspace-face-${key}`, `${value.toFixed(2)}px`);
     shell.style.setProperty('--callspace-progress', String(progress));
-    let transcriptTop = Math.max(174, frame.y + frame.h + 24);
+    let transcriptTop = Math.max(174, frame.y + frame.h + 40);
     const participants = $('callParticipants');
     if (mode === 'chat' && visible($('liveCameraView')) && participants?.children.length) {
       const participantBottom = participants.getBoundingClientRect().bottom - shell.getBoundingClientRect().top;
@@ -478,6 +508,12 @@ export function createCallspaceWorkspace(deps = {}) {
     activity.dataset.active = String(state.active);
     shell.dataset.callActive = String(state.active);
     actionsButton.disabled = !!input.disabled;
+    const inCall = visible($('leaveCall'));
+    groupChoice.textContent = inCall ? 'Leave call' : 'Join call';
+    groupChoice.disabled = !available($(inCall ? 'leaveCall' : 'joinCall'));
+    groupChoice.setAttribute('aria-pressed',String(inCall));
+    roomChoice.disabled = !!input.disabled;
+    agentChoice.disabled = !!input.disabled || !!$('askReign')?.disabled;
   }
   listen(micButton, 'click', () => {
     const targets = controlState().micTargets;
@@ -510,8 +546,8 @@ export function createCallspaceWorkspace(deps = {}) {
     updateComposer();
   }
   listen(input, 'input', updateComposer);
-  listen(input, 'focus', () => { if (mode === 'call') setMode('chat'); updateComposer(); });
-  // Enter retains the textarea's ordinary newline behavior. The original Send
+  listen(input, 'focus', () => { if (mode === 'call' && !groupView) setMode(agentReply ? 'split' : 'chat'); updateComposer(); });
+  // Room mode keeps ordinary newlines. The original Send
   // and Ask REIGN submitters remain separate, explicit actions.
   listen(form, 'submit', () => later(updateComposer));
   listen(originalSidebar, 'click', event => {
@@ -606,6 +642,7 @@ export function createCallspaceWorkspace(deps = {}) {
   const Mutation = deps.MutationObserver || win.MutationObserver;
   const observer = Mutation ? new Mutation(() => { syncWorkspaceAccess(); syncControls(); updateComposer(); renderGeometry(); }) : null;
   observer?.observe(workspace, { attributes: true, attributeFilter: ['hidden'] });
+  if ($('askReign')) observer?.observe($('askReign'), { attributes:true, attributeFilter:['disabled'] });
   for (const id of ['talkToReign', 'muteReignMic', 'stopReignMic', 'joinCall', 'leaveCall', 'toggleMicrophone', 'liveVoiceDiagnostics', 'liveVoiceStatus', 'callStatus', 'assistantStatus', 'messageInput', 'attachmentList', 'toggleLiveCamera', 'speakerphone', 'callParticipants', 'liveCameraView']) {
     const node = $(id);
     if (node) observer?.observe(node, { attributes: true, attributeFilter: ['disabled', 'hidden', 'aria-pressed', 'aria-hidden', 'data-active', 'data-muted', 'data-phase'], childList: true, subtree: true, characterData: true });

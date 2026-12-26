@@ -224,6 +224,7 @@ class TeamStore:
         db.execute("CREATE TABLE IF NOT EXISTS personal_skills (workspace TEXT NOT NULL, user_id TEXT NOT NULL, revision INTEGER NOT NULL, nonce BLOB NOT NULL, body BLOB NOT NULL, PRIMARY KEY(workspace,user_id))")
         db.execute("CREATE TABLE IF NOT EXISTS owner_mail (workspace TEXT NOT NULL, user_id TEXT NOT NULL, provider TEXT NOT NULL, revision INTEGER NOT NULL, nonce BLOB NOT NULL, body BLOB NOT NULL, PRIMARY KEY(workspace,user_id,provider))")
         db.execute("CREATE TABLE IF NOT EXISTS owner_mail_config (workspace TEXT NOT NULL, user_id TEXT NOT NULL, provider TEXT NOT NULL, revision INTEGER NOT NULL, nonce BLOB NOT NULL, body BLOB NOT NULL, PRIMARY KEY(workspace,user_id,provider))")
+        db.execute("CREATE TABLE IF NOT EXISTS team_invites (digest BLOB PRIMARY KEY, expires REAL NOT NULL)")
         # A durable per-member console grant, not a new owner identity. The
         # original membership MAC remains valid for ungranted members.
         if "console_access" not in {row[1] for row in db.execute("PRAGMA table_info(memberships)")}: 
@@ -264,7 +265,8 @@ class TeamStore:
         value = self._open(key, row["nonce"], row["body"], "user", row["id"], row["revision"])
         return {"id": row["id"], "username": value["username"], "display_name": value["display_name"],
                 "role": "employee", "credential_revision": row["revision"],
-                "console_access": bool(console_access), "active": bool(membership["active"]),
+                **({"workspace_only": True} if value.get("workspace_only") else {}),
+                "console_access": bool(console_access) and not value.get("workspace_only"), "active": bool(membership["active"]),
                 "created_at": row["created"]}, value["password_hash"]
 
     def _principal(self, db, key, actor):
@@ -278,7 +280,7 @@ class TeamStore:
         member, _ = self._member(db, key, row)
         if not member["active"] or member["role"] != actor.get("role") or member["credential_revision"] != actor.get("credential_revision"):
             raise TeamError("team_identity_required")
-        return {key: member[key] for key in ("id", "username", "display_name", "role", "credential_revision")}
+        return {key: member[key] for key in ("id", "username", "display_name", "role", "credential_revision", "workspace_only") if key in member}
 
     def owner_mail(self, provider, update=None):
         if provider not in {"gmail", "outlook"}:
@@ -381,7 +383,43 @@ class TeamStore:
         # Recheck membership/revision after expensive password work.
         return self.resolve(member["id"], member["credential_revision"])
 
+    def invitations(self, actor, revoke=False):
+        with self._connection() as (db, key):
+            if self._principal(db, key, actor)["role"] != "owner":
+                raise TeamError("team_owner_required")
+            now = self.clock()
+            db.execute("DELETE FROM team_invites WHERE expires<=?", (now,))
+            if revoke:
+                db.execute("DELETE FROM team_invites")
+                return {"revoked": True}
+            if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] + db.execute(
+                    "SELECT COUNT(*) FROM team_invites").fetchone()[0] >= MAX_MEMBERS:
+                raise TeamError("team_limit")
+            token = secrets.token_urlsafe(32)
+            db.execute("INSERT INTO team_invites VALUES (?,?)",
+                       (self._fingerprint(key, ["team-invite", token]), now+86400))
+            return {"invite": token}
+
+    def register(self, token, username, display_name, password):
+        if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+            raise TeamError("invalid_credentials")
+        with self._connection() as (db, key):
+            digest = self._fingerprint(key, ["team-invite", token])
+            if not db.execute("SELECT 1 FROM team_invites WHERE digest=? AND expires>?",
+                              (digest, self.clock())).fetchone():
+                raise TeamError("invalid_credentials")
+        try:
+            if not isinstance(password, str) or len(password) < 15 or not password.strip():
+                raise ValueError()
+            verifier = hash_password(password)
+        except (InvalidCredentials, ValueError):
+            raise TeamError("invalid_team_request") from None
+        return self._create_member(None, username, display_name, digest, verifier)
+
     def create_member(self, actor, username, display_name):
+        return self._create_member(actor, username, display_name)
+
+    def _create_member(self, actor, username, display_name, digest=None, verifier=None):
         if type(username) is not str:
             raise TeamError("invalid_team_request")
         username = username.strip().lower()
@@ -391,22 +429,33 @@ class TeamStore:
         if any(ord(character) < 32 for character in display_name):
             raise TeamError("invalid_team_request")
         # Authorize before spending KDF work; reauthorize before the write.
-        if self.resolve(actor.get("id"), actor.get("credential_revision"))["role"] != "owner":
-            raise TeamError("team_owner_required")
-        password = secrets.token_urlsafe(24)
-        verifier = hash_password(password)
+        if digest is None:
+            if self.resolve(actor.get("id"), actor.get("credential_revision"))["role"] != "owner":
+                raise TeamError("team_owner_required")
+            password = secrets.token_urlsafe(24)
+            verifier = hash_password(password)
         with self._connection() as (db, key):
-            if self._principal(db, key, actor)["role"] != "owner": raise TeamError("team_owner_required")
+            if digest is not None:
+                # Consume in the same transaction as account creation. A failed
+                # insert rolls back the deletion and duplicate claims fail closed.
+                if db.execute("DELETE FROM team_invites WHERE digest=? AND expires>?",
+                              (digest, self.clock())).rowcount != 1:
+                    raise TeamError("invalid_credentials")
+            elif self._principal(db, key, actor)["role"] != "owner":
+                raise TeamError("team_owner_required")
             lookup = self._fingerprint(key, ["username", username])
             if db.execute("SELECT 1 FROM users WHERE lookup=?", (lookup,)).fetchone(): raise TeamError("member_exists")
             if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] >= MAX_MEMBERS: raise TeamError("team_limit")
             uid, created = str(uuid.uuid4()), _timestamp(self.clock())
-            nonce, body = self._seal(key, {"username": username, "display_name": display_name, "password_hash": verifier}, "user", uid, 1)
+            nonce, body = self._seal(key, {"username": username, "display_name": display_name,
+                "password_hash": verifier, "workspace_only": digest is not None}, "user", uid, 1)
             self._reserve(db, len(body))
             db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)", (uid, lookup, 1, created, nonce, body))
             mac = self._fingerprint(key, ["membership", WORKSPACE_ID, uid, 1])
             db.execute("INSERT INTO memberships (workspace,user_id,active,mac) VALUES (?,?,?,?)", (WORKSPACE_ID, uid, 1, mac))
             member, _ = self._member(db, key, db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+            if digest is not None:
+                return self._principal(db, key, member)
             return {"member": member, "temporary_password": password}
 
     def console_access(self, user_id, revision):
@@ -434,6 +483,8 @@ class TeamStore:
             member, _ = self._member(db, key, row)
             if not member["active"]:
                 raise TeamError("team_identity_required")
+            if enabled and member.get("workspace_only"):
+                raise TeamError("team_owner_required")
             proof = ["membership", WORKSPACE_ID, user_id, 1]
             if enabled:
                 proof.append(1)

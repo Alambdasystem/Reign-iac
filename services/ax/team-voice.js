@@ -190,7 +190,7 @@ export function createTeamVoice(deps = {}) {
     },
     onCaption: value => deps.onCaption?.(value),
     onLevel: level => deps.onLevel?.(level),
-    onOutputLevel: (level, value) => deps.onOutputLevel?.(level, value),
+    onOutputLevel: (level, value, segmentText) => deps.onOutputLevel?.(level, value, segmentText),
     onUserSpeechStart: () => deps.onUserSpeechStart?.(),
     onUserSpeechEnd: () => deps.onUserSpeechEnd?.(),
   });
