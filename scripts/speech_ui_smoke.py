@@ -275,12 +275,13 @@ async def simulated_team_speech_ui(browser, storage_state, origin, evidence):
         await page.wait_for_function("""() => __speechOutput.sources.length === 1 &&
             !__speechOutput.sources[0].ended &&
             Number(document.querySelector('[data-team-head-rig]').dataset.open) > .15""")
-        # Capture immediately in the short voiced interval. Screenshotting
-        # after other browser assertions can race the 2.6s fixture audio.
-        await page.locator('#callspaceFace').screenshot(
-            path=str(evidence / 'reign-3d-speaking-fullscreen.png'))
+        # Release the prefetched response once actual mouth movement proves
+        # playback started. Screenshot encoding on software WebGL can take
+        # longer than the entire clip and must not gate the simulated network.
         await asyncio.wait_for(later_audio_requested.wait(), 2)
         later_audio_ready.set()
+        await page.locator('#callspaceFace').screenshot(
+            path=str(evidence / 'reign-3d-speaking-fullscreen.png'))
         assert await rig.evaluate("""canvas => {
             const style = getComputedStyle(canvas);
             const box = canvas.getBoundingClientRect();
