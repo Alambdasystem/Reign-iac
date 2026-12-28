@@ -1,24 +1,24 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en" data-view="admin"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>REIGN · Distributed Nodes</title><style>
-:root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0c1321;color:#eff3fb}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 90% 5%,#422654,transparent 45%),#0c1321}
+:root{color-scheme:light;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:var(--canvas);color:var(--ink)}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 90% 5%,var(--mint),transparent 45%),var(--canvas)}
 main{max-width:1120px;margin:auto;padding:32px 18px 70px}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-h1{font-size:clamp(28px,5vw,44px);margin:8px 0}p{line-height:1.55;color:#c1c8da}
-a{color:#ebbbdf}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(315px,1fr));gap:18px;margin-top:26px}
-.panel{padding:24px;border:1px solid #6885a04a;border-radius:18px;background:#ffffff0b}
+h1{font-size:clamp(28px,5vw,44px);margin:8px 0}p{line-height:1.55;color:var(--quiet)}
+a{color:var(--forest)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(315px,1fr));gap:18px;margin-top:26px}
+.panel{padding:24px;border:1px solid var(--rule);border-radius:18px;background:var(--paper)}
 h2{margin-top:0}label{display:block;margin:14px 0 8px}
-input,select{display:block;width:100%;border:1px solid #57627c;border-radius:9px;background:#101b2f;color:#fff;padding:11px;font:inherit;margin-top:5px}
-fieldset{border:1px solid #57627c;border-radius:10px;margin-top:20px;padding:13px}
+input,select{display:block;width:100%;border:1px solid var(--field);border-radius:9px;background:var(--paper);color:var(--ink);padding:11px;font:inherit;margin-top:5px}
+fieldset{border:1px solid var(--field);border-radius:10px;margin-top:20px;padding:13px}
 .check{display:flex;gap:10px;align-items:center}.check input{width:auto;margin:0}
-button{border:1px solid #c891be;background:#814e86;color:#fff;border-radius:10px;padding:11px 16px;font:inherit;cursor:pointer}
-button.secondary{background:#2d3e59;border-color:#6d839c}button:disabled{opacity:.5}
-#token{word-break:break-all;user-select:all;background:#24172a;padding:12px;border-radius:8px}
-.status{background:#111e30;border-radius:9px;padding:10px;min-height:38px}
-.node{padding:13px 0;border-top:1px solid #ffffff2a}
-.muted{font-size:13px;color:#acb5c9}.tag{font-size:12px;border:1px solid #9aa7bd;border-radius:30px;padding:3px 8px;margin-left:6px}
-</style><link rel="stylesheet" href="/assets/connections.css"></head><body><nav class="alambda-connections" aria-label="Alambda application connections"><details><summary>Connections ▾</summary><div class="alambda-menu"><small>ALAMBDA APPLICATIONS</small><a href="https://reign-ax-pilot-d934.onrender.com/" target="_blank" rel="noopener noreferrer">REIGN · UltraView</a><a href="https://reign-ax-pilot-d934.onrender.com/genesis" target="_blank" rel="noopener noreferrer">Genesis · Sovereign</a><a href="https://anthesis-v1-vtqh.onrender.com/" target="_blank" rel="noopener noreferrer">Anthesis · CRM</a><a href="https://workmates-core.onrender.com/app" target="_blank" rel="noopener noreferrer">Workmates · Beta</a><a href="https://api.alambda.com/lpr/" target="_blank" rel="noopener noreferrer">LPR · Beta sign-in</a><a href="https://alambda.systems/" target="_blank" rel="noopener noreferrer">Alambda Systems · Website</a></div></details></nav><main><header><div><small>REIGN · SOVEREIGN INFRASTRUCTURE</small><h1>Distributed Node Manager</h1><p>Node inventory, heartbeat status, and non-executing capability routing preview.</p></div><div><a href="/guardrails">Guardrails</a> · <a href="/genesis">Genesis Console</a> <span id="ownerLinks" hidden>· <a href="/training">Training</a> · <a href="/rewards">Node rewards</a></span></div></header>
+button{border:1px solid var(--forest);background:var(--forest);color:#fff;border-radius:10px;padding:11px 16px;font:inherit;cursor:pointer}
+button.secondary{background:var(--mint);border-color:var(--rule)}button:disabled{opacity:.5}
+#token{word-break:break-all;user-select:all;background:var(--mint);padding:12px;border-radius:8px}
+.status{background:#f1f6f2;border-radius:9px;padding:10px;min-height:38px}
+.node{padding:13px 0;border-top:1px solid var(--rule)}
+.muted{font-size:13px;color:var(--quiet)}.tag{font-size:12px;border:1px solid var(--rule);border-radius:30px;padding:3px 8px;margin-left:6px}
+</style><link rel="stylesheet" href="/assets/connections.css"><link rel="stylesheet" href="/assets/workspace.css"></head><body><nav class="alambda-connections" aria-label="Alambda application connections"><details><summary>Connections ▾</summary><div class="alambda-menu"><small>ALAMBDA APPLICATIONS</small><a href="https://reign-ax-pilot-d934.onrender.com/" target="_blank" rel="noopener noreferrer">REIGN · UltraView</a><a href="https://reign-ax-pilot-d934.onrender.com/genesis" target="_blank" rel="noopener noreferrer">Genesis · Sovereign</a><a href="https://anthesis-v1-vtqh.onrender.com/" target="_blank" rel="noopener noreferrer">Anthesis · CRM</a><a href="https://workmates-core.onrender.com/app" target="_blank" rel="noopener noreferrer">Workmates · Beta</a><a href="https://api.alambda.com/lpr/" target="_blank" rel="noopener noreferrer">LPR · Beta sign-in</a><a href="https://alambda.systems/" target="_blank" rel="noopener noreferrer">Alambda Systems · Website</a></div></details></nav><main><header><div><small>REIGN · SOVEREIGN INFRASTRUCTURE</small><h1>Distributed Node Manager</h1><p>Node inventory, heartbeat status, and non-executing capability routing preview.</p></div><nav class="page-links" aria-label="Related pages"><a href="/guardrails">Guardrails</a><a href="/genesis">Genesis Console</a> <span id="ownerLinks" hidden><a href="/training">Training</a><a href="/rewards">Node rewards</a></span></nav></header>
 <div class="grid"><section class="panel"><h2>Enroll node</h2>
 <form id="form"><label>Node ID<input id="nodeId" required pattern="[a-z][a-z0-9-]{1,62}" placeholder="gpu-node-1" maxlength="63"></label>
 <label>Display label<input id="label" required maxlength="120" placeholder="On-prem GPU worker"></label>
