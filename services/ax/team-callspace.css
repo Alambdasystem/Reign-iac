@@ -7,7 +7,7 @@ body.callspace-ready {
   --line: #e7e7e4;
   --muted: #8d8d89;
   --text: #101110;
-  --accent: #151615;
+  --accent: var(--forest);
   --green: #456d58;
   --danger: #9f3a3a;
   margin: 0;
@@ -23,15 +23,15 @@ body.callspace-ready {
 .callspace-ready select { font-family: inherit; }
 .callspace-ready button { border-color: #e1e1de; background: #f6f6f4; color: #171817; }
 .callspace-ready button:hover:not(:disabled) { background: #ebebe8; border-color: #c7c7c1; }
-.callspace-ready button.primary { background: #151615; border-color: #151615; color: white; }
-.callspace-ready button.primary:hover:not(:disabled) { background: #353633; border-color: #353633; }
+.callspace-ready button.primary { background: var(--forest); border-color: var(--forest); color: white; }
+.callspace-ready button.primary:hover:not(:disabled) { background: #103929; border-color: #103929; }
 .callspace-ready button.quiet { color: #555650; border-color: #e2e2de; background: transparent; }
 .callspace-ready button.danger { color: #903e3e; border-color: #ebd4d4; background: #fbf2f1; }
 .callspace-ready button:disabled { opacity: .36; }
 .callspace-ready a { color: #41423d; }
 .callspace-ready input,
 .callspace-ready textarea,
-.callspace-ready select { color: #151615; border-color: #deded9; background: #fff; }
+.callspace-ready select { color: var(--forest); border-color: #deded9; background: #fff; }
 .callspace-ready input::placeholder,
 .callspace-ready textarea::placeholder { color: #969691; opacity: 1; }
 .callspace-ready label { color: #62635c; }
@@ -209,7 +209,7 @@ body.callspace-ready {
 .callspace-composer[data-has-draft="true"] .composer-actions,
 .callspace-composer:focus-within .composer-actions { display: flex !important; }
 .callspace-ready .callspace-composer .composer-actions button { min-height: 36px; border-radius: 20px; font-size: 12px; padding: 9px 13px; font-weight: 550; background: #f3f4ef; border-color: #e5e7de; white-space: nowrap; box-shadow: 0 2px 12px #00000003; }
-.callspace-ready .callspace-composer .composer-actions .primary { color: white; background: #151713; border-color: #151713; }
+.callspace-ready .callspace-composer .composer-actions .primary { color: white; background: var(--forest); border-color: var(--forest); }
 .callspace-ready .callspace-composer .attachment-list { position: absolute; bottom: calc(100% + 58px); right: 0; max-width: min(340px, 80vw); margin: 0; }
 .callspace-ready .attachment-chip { color: #555c4e; background: #f2f5ed; border-color: #dce3d1; }
 .callspace-feedback { position: absolute; left: 0; right: 0; bottom: calc(111px + var(--callspace-composer-extra)); max-height: 78px; overflow-y: auto; font-size: 12px; pointer-events: auto; }

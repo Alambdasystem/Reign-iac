@@ -1,0 +1,127 @@
+/* Shared REIGN surfaces. Media and screen contents keep their own colors. */
+:root {
+  color-scheme: light;
+  --paper:#fff;
+  --canvas:#f6f8f5;
+  --ink:#15241e;
+  --quiet:#52645a;
+  --forest:#174836;
+  --leaf:#456d58;
+  --mint:#e9f3eb;
+  --rule:#dce5de;
+  --field:#a1b5a8;
+  --lift:0 8px 30px #163e2a09;
+  --ui-font:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+body { font-family:var(--ui-font); -webkit-font-smoothing:antialiased; accent-color:var(--forest) }
+:where(button,input,select,textarea) { font-family:inherit }
+:where(button,a,summary,input,textarea,select):focus-visible { outline:3px solid #31805e; outline-offset:3px }
+:where(input,textarea)::placeholder { color:#67796f }
+:where(h1,h2,h3) { letter-spacing:-.035em; text-wrap:balance }
+:where(a) { text-underline-offset:.22em }
+:where(a:hover) { text-decoration-thickness:2px }
+::selection { background:#cce9d6; color:#10271c }
+[data-view=admin] main { padding-top:clamp(72px,10vh,110px); padding-bottom:48px }
+[data-view=admin] h1 { margin:6px 0; font-size:clamp(1.9rem,4vw,2.7rem); line-height:1.12 }
+[data-view=admin] header { align-items:center; gap:16px; flex-wrap:wrap }
+[data-view=admin] header small { font-size:.72rem; font-weight:700; color:var(--leaf); letter-spacing:.11em }
+[data-view=admin] .panel { padding:clamp(17px,3vw,28px); border-radius:21px; box-shadow:var(--lift); min-width:0 }
+[data-view=admin] :is(fieldset,.grid > *,input,select) { min-width:0; box-sizing:border-box; max-width:100% }
+[data-view=admin] .grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)) }
+[data-view=admin] :is(.node,.row,.status,dd,code) { overflow-wrap:anywhere }
+[data-view=admin] button { border-radius:12px; min-height:42px; font-weight:600 }
+[data-view=admin] button.secondary { color:var(--forest) }
+[data-view=admin] button:not(:disabled):hover { filter:brightness(.94) }
+[data-view=admin] a:hover { color:var(--forest) }
+[data-view=admin] .status:empty { display:none }
+[data-view=admin] :is(.tag,.badge) { background:var(--mint); color:var(--forest); border-radius:30px }
+[data-view=admin] :is(input,select), [data-view=home] input { font-size:16px }
+[data-view=lab] .panel, [data-view=connect] main { box-shadow:var(--lift) }
+[data-view=lab] :is(.brand-mark,.primary,.primary:hover) { color:white }
+[data-view=lab] :is(.primary:hover,.brand-mark) { background:var(--forest) }
+[data-view=lab] .primary { background:var(--leaf) }
+[data-view=lab] .primary:disabled { opacity:.6 }
+[data-view=lab] .portrait-stage { border-radius:16px }
+[data-view=join] main, [data-view=connect] main { border-radius:26px; box-shadow:0 14px 52px #173d2a0d }
+[data-view=join] main { min-width:0 }
+[data-view=join] button:hover,[data-view=home] form button:hover { background:#103929 }
+[data-view=home] #fluid { transform:scale(1.04) }
+[data-view=home] .ui:has(#console:not([hidden])) .top { background:#ffffffd9; border-radius:18px; padding:12px 16px }
+[data-view=home] .brand { letter-spacing:-.045em; font-weight:700 }
+[data-view=home] .sub { font-weight:650; letter-spacing:.14em }
+[data-view=home] .tabs {
+  display:grid; grid-template-columns:auto auto 1fr; gap:10px; align-items:center;
+  background:#fffffff0; border-radius:20px; padding:10px; box-shadow:var(--lift);
+}
+.view-switch,.workspace-tools,.page-links { display:flex; gap:7px; align-items:center }
+.view-switch { padding:4px; background:var(--mint); border-radius:14px; gap:2px }
+.page-links { flex-wrap:wrap }
+.page-links #ownerLinks:not([hidden]) { display:contents }
+[data-view=home] .page-links { justify-content:flex-end }
+[data-view=home] .tabs button,
+body :is(.page-links,.join-link,.header-account,.lab-footer) a:not([hidden]),
+body .topbar .back-link:not([hidden]),[data-view=join] footer a,[data-view=connect] main a {
+  box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center;
+  min-height:42px; padding:9px 14px; border:1px solid #cdded2; border-radius:12px;
+  background:var(--mint); color:var(--forest); font:600 14px/1.3 var(--ui-font);
+  text-decoration:none; text-align:center; gap:6px; cursor:pointer;
+}
+[data-view=home] .tabs button { flex:1; background:var(--paper) }
+[data-view=home] .view-switch button { background:transparent; border-color:transparent; min-height:38px }
+[data-view=home] .tabs button.on { background:var(--forest); color:white; border-color:var(--forest) }
+body :is(.page-links,.join-link,.header-account,.lab-footer,.topbar,footer,main) a:not(.brand):hover {
+  background:#d6eadc; color:#113d2c; border-color:#92b49e; text-decoration:none
+}
+body .alambda-connections .alambda-menu a { color:var(--forest); background:var(--canvas); margin-top:4px }
+body .alambda-connections .alambda-menu a:hover { background:var(--mint) }
+.callspace-ready .callspace-panel .header-account { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.callspace-ready .callspace-panel .header-account > #accountName { grid-column:1/-1 }
+.callspace-ready .callspace-panel .header-account :is(button,a):not([hidden]) { margin:0; min-height:42px; font-size:13px; padding:8px; width:100% }
+.join-link,[data-view=join] footer { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:10px }
+[data-view=lab] .lab-footer a { margin-block:5px }
+[data-view=lab] .privacy-dot { background:var(--leaf) }
+[data-view=lab] input[type=range]::-webkit-slider-thumb { background:var(--leaf) }
+[data-view=home] .tabs button:not(.on):hover,.work-actions button:not(:disabled):hover { background:var(--mint); color:var(--forest) }
+[data-view=home] .panel { border-radius:24px; box-shadow:var(--lift) }
+[data-view=home] .hero { border-radius:28px; background:#ffffffa8; padding:18px 12px }
+[data-view=home] .action i { box-shadow:0 3px 12px #163e2a0d }
+[data-view=home] .action:not(:disabled):hover i { border-color:var(--leaf) }
+[data-view=home] .action.end i,.accounts-dialog .account-danger,.accounts-dialog #accountSave,.work-actions #open,.voice-start i { color:white }
+[data-view=home] .entry { line-height:1.55 }
+[data-view=home] :is(.voice-status,.hint,.entry,.details,.composer small) { font-size:13px }
+[data-view=home] .top { gap:12px; flex-wrap:wrap }
+[data-view=home] .ui:has(#console[hidden]) {
+  display:flex; width:100%; min-height:100svh; padding:68px 18px 48px;
+  align-items:center; justify-content:center;
+}
+.ui:has(#console[hidden]) .top { display:none }
+[data-view=home] .login-panel {
+  display:block; width:min(100%,432px); margin:0; padding:clamp(24px,5vw,40px);
+  background:#fffffffa; border:1px solid #fff; border-radius:28px;
+  box-shadow:0 24px 76px #0c3a2821,0 2px 6px #0c3a2806;
+}
+.login-brand { display:flex; align-items:center; gap:12px; font-size:14px; color:var(--forest); font-weight:750; letter-spacing:.14em }
+.login-brand img { width:48px; height:48px; border-radius:50%; object-fit:cover; box-shadow:0 0 0 3px var(--mint) }
+.login-panel h1 { margin:26px 0 24px; font-size:clamp(23px,5vw,29px); line-height:1.18; letter-spacing:-.045em }
+#loginForm { display:flex; flex-direction:column; gap:0 }
+#loginForm label { font-size:14px; font-weight:600; margin:0 0 8px }
+#loginForm input { width:100%; min-height:49px; padding:12px 14px; border-radius:12px; background:#fcfdfc; box-shadow:none }
+#loginForm small { margin:7px 0 20px; font-size:12px; line-height:1.5; color:var(--quiet) }
+#loginForm button { min-height:49px; margin-top:24px; font-weight:650; border-radius:13px; font-size:16px }
+#loginMessage:empty { display:none }
+.login-panel .join-link { margin:22px 0 0; text-align:center; font-size:13px }
+.join-link a { color:var(--forest); font-weight:600 }
+@media(max-width:1020px) {
+  [data-view=home] .tabs { grid-template-columns:1fr 1fr; gap:7px }
+  [data-view=home] .page-links { display:grid; grid-column:1/-1; grid-template-columns:repeat(4,1fr) }
+  [data-view=home] .tabs :is(button,a:not([hidden])) { font-size:13px; padding:9px 5px }
+}
+@media(max-width:540px) {
+  [data-view=home] .page-links { grid-template-columns:1fr 1fr }
+  [data-view=home] .tabs { grid-template-columns:1fr 1.15fr }
+  [data-view=home] .tabs :is(button,a:not([hidden])) { font-size:12px; min-height:44px }
+  [data-view=home] .top { padding:10px; gap:5px }
+  [data-view=admin] .page-links a:not([hidden]) { flex:1 1 42%; min-height:44px; font-size:13px; padding:9px 6px }
+  [data-view=admin] header { align-items:flex-start }
+  [data-view=admin] .draft-row { flex-wrap:wrap }
+}

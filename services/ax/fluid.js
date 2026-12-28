@@ -17,10 +17,10 @@ function initGPU(){if(!gl)return false;
  const fs=compile(gl.FRAGMENT_SHADER,`#extension GL_OES_standard_derivatives : enable\nprecision mediump float;varying vec2 uv;uniform sampler2D dye;uniform float time;uniform float activity;
  void main(){vec2 q=uv;float n=sin(q.y*18.+time*.13)*sin(q.x*11.-time*.09);q+=vec2(n*.0015,-n*.001);vec3 c=texture2D(dye,q).rgb;
  float density=max(0.,c.r-c.g*.5);float ed=abs(dFdx(c.r))+abs(dFdy(c.r));
- vec3 base=vec3(.012,.001,.006);vec3 deep=vec3(.22,.009,.045);vec3 ruby=vec3(.72,.025,.14);vec3 bright=vec3(1.,.19,.27);
+ vec3 base=vec3(.96,.98,.965);vec3 deep=vec3(.74,.87,.79);vec3 forest=vec3(.19,.48,.36);vec3 bright=vec3(.92,1.,.94);
  float a=smoothstep(.02,.25,density);float b=smoothstep(.19,.8,density);float rim=clamp(ed*1.2,0.,1.)*b;
- vec3 color=mix(base,deep,a);color=mix(color,ruby,b*.85);color=mix(color,bright,clamp(rim*.36+activity*.07*b,0.,.3));
- color*=.92+.08*sin(time*.25+q.y*9.);gl_FragColor=vec4(color,1.);}`);
+ vec3 color=mix(base,deep,a);color=mix(color,forest,b*.85);color=mix(color,bright,clamp(rim*.36+activity*.07*b,0.,.3));
+ color*=.985+.015*sin(time*.25+q.y*9.);gl_FragColor=vec4(color,1.);}`);
  gpuProgram=gl.createProgram();gl.attachShader(gpuProgram,vs);gl.attachShader(gpuProgram,fs);gl.linkProgram(gpuProgram);if(!gl.getProgramParameter(gpuProgram,gl.LINK_STATUS))throw Error('shader link failed');
  gl.useProgram(gpuProgram);gpuBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,gpuBuffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
  const loc=gl.getAttribLocation(gpuProgram,'a');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
@@ -60,7 +60,7 @@ for(let y=1;y<NY-1;y++)for(let x=1;x<NX-1;x++){let i=y*NX+x;vx[i]-=.5*(pressure[
 // Advect dyes through the same velocity field.
 advect(tr,r,.75,.998);advect(tg,g,.75,.998);advect(tb,b,.75,.998);[r,tr]=[tr,r];[g,tg]=[tg,g];[b,tb]=[tb,b];
 }
-function paint(){const data=img.data;for(let i=0;i<N;i++){let density=Math.max(0,r[i]);let w=Math.min(1,Math.pow(density,1.15));let folds=Math.max(0,Math.min(1,(r[i]-g[i]*.35)*.8));let light=Math.pow(w,1.6);data[i*4]=Math.min(255,6+210*folds+45*light);data[i*4+1]=Math.min(255,1+13*w+45*light+35*g[i]);data[i*4+2]=Math.min(255,3+16*w+33*light+70*b[i]);data[i*4+3]=255}dc.putImageData(img,0,0);ctx.imageSmoothingEnabled=true;
+function paint(){const data=img.data;for(let i=0;i<N;i++){let density=Math.max(0,r[i]);let w=Math.min(1,Math.pow(density,1.15));let folds=Math.max(0,Math.min(1,(r[i]-g[i]*.35)*.8));let light=Math.pow(w,1.6);data[i*4]=Math.min(255,6+210*folds+45*light);data[i*4+1]=Math.min(255,1+13*w+45*light+35*g[i]);data[i*4+2]=Math.min(255,3+16*w+33*light+70*b[i]);if(!useGPU){const fog=Math.min(1,folds+.22*light);data[i*4]=245-161*fog;data[i*4+1]=250-105*fog;data[i*4+2]=246-133*fog}data[i*4+3]=255}dc.putImageData(img,0,0);ctx.imageSmoothingEnabled=true;
  if(useGPU){
   gl.bindTexture(gl.TEXTURE_2D,gpuTex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,display);
   gl.uniform1f(gpuTime,clock*.016);gl.uniform1f(gpuState,activity);
