@@ -117,6 +117,8 @@ body .alambda-connections .alambda-menu a:hover { background:var(--mint) }
   [data-view=home] .tabs :is(button,a:not([hidden])) { font-size:13px; padding:9px 5px }
 }
 @media(max-width:540px) {
+  .workspace-tools [data-provider-picker] span { display:none }
+  .workspace-tools [data-provider-picker]::after { content:"s" }
   [data-view=home] .page-links { grid-template-columns:1fr 1fr }
   [data-view=home] .tabs { grid-template-columns:1fr 1.15fr }
   [data-view=home] .tabs :is(button,a:not([hidden])) { font-size:12px; min-height:44px }
