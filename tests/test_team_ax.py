@@ -291,6 +291,33 @@ class TeamAXTests(unittest.TestCase):
                             for _, url, _ in self.forwarded[before:]),
                         "ungranted employees must never forward legacy requests to Core")
 
+    def test_public_signup_auto_login_and_group_invitation(self):
+        data = {"username":"first@example.org", "display_name":"First",
+                "password":"synthetic-password-for-group"}
+        headers = {"Origin": ORIGIN}
+        self.assertEqual(self.client.post("/signup", json=data).status_code, 403)
+        result = self.client.post("/signup", headers=headers, json=data)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["landing_path"], "/team")
+        profile = self.client.get("/api/team").json()
+        self.assertTrue(profile["me"]["groups_only"])
+        self.assertEqual(len(profile["rooms"]), 1)
+        rid = profile["rooms"][0]["id"]
+        url = "/api/team/rooms/" + rid
+        response = self.client.post(url + "/group-link", headers=self.csrf(), json={})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(self.client.get("/api/accounts").status_code, 403)
+        self.client.cookies.clear()
+        data.update(username="second@example.org", display_name="Second")
+        self.assertEqual(self.client.post("/signup", headers=headers, json=data).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        joined = self.client.post("/api/team/join-group", headers=self.csrf(), json=response.json())
+        self.assertEqual(joined.status_code, 200, joined.text)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.client.cookies.clear()
+        self.login(data["username"], data["password"])
+        self.assertEqual(self.client.get(url).status_code, 200)
+
     def test_team_csrf_and_server_signed_actor_ignore_browser_credentials(self):
         self.login(); before = len(self.forwarded)
         for headers in ({}, {"Origin": ORIGIN}, {**self.csrf(), "Origin": "https://evil.example"}):

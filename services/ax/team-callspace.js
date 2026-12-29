@@ -185,6 +185,7 @@ export function createCallspaceWorkspace(deps = {}) {
     event.preventDefault();
     if (available(submitter) && input.value.trim()) form.requestSubmit(submitter);
   });
+  listen(roomView,'groupready',()=>chooseReply(true,false));
   listen(roomView,'roomchange',()=>chooseReply(false,false));
   dock.append(feedback, destinations, dockRow);
   roomView.append(dock);

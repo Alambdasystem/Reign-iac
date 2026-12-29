@@ -225,6 +225,7 @@ class TeamStore:
         db.execute("CREATE TABLE IF NOT EXISTS owner_mail (workspace TEXT NOT NULL, user_id TEXT NOT NULL, provider TEXT NOT NULL, revision INTEGER NOT NULL, nonce BLOB NOT NULL, body BLOB NOT NULL, PRIMARY KEY(workspace,user_id,provider))")
         db.execute("CREATE TABLE IF NOT EXISTS owner_mail_config (workspace TEXT NOT NULL, user_id TEXT NOT NULL, provider TEXT NOT NULL, revision INTEGER NOT NULL, nonce BLOB NOT NULL, body BLOB NOT NULL, PRIMARY KEY(workspace,user_id,provider))")
         db.execute("CREATE TABLE IF NOT EXISTS team_invites (digest BLOB PRIMARY KEY, expires REAL NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS group_links (digest BLOB PRIMARY KEY, room TEXT REFERENCES rooms(id), expires REAL NOT NULL)")
         # A durable per-member console grant, not a new owner identity. The
         # original membership MAC remains valid for ungranted members.
         if "console_access" not in {row[1] for row in db.execute("PRAGMA table_info(memberships)")}: 
@@ -265,6 +266,7 @@ class TeamStore:
         value = self._open(key, row["nonce"], row["body"], "user", row["id"], row["revision"])
         return {"id": row["id"], "username": value["username"], "display_name": value["display_name"],
                 "role": "employee", "credential_revision": row["revision"],
+                **({"groups_only": True} if value.get("groups_only") else {}),
                 **({"workspace_only": True} if value.get("workspace_only") else {}),
                 "console_access": bool(console_access) and not value.get("workspace_only"), "active": bool(membership["active"]),
                 "created_at": row["created"]}, value["password_hash"]
@@ -280,7 +282,7 @@ class TeamStore:
         member, _ = self._member(db, key, row)
         if not member["active"] or member["role"] != actor.get("role") or member["credential_revision"] != actor.get("credential_revision"):
             raise TeamError("team_identity_required")
-        return {key: member[key] for key in ("id", "username", "display_name", "role", "credential_revision", "workspace_only") if key in member}
+        return {key: member[key] for key in ("id", "username", "display_name", "role", "credential_revision", "workspace_only", "groups_only") if key in member}
 
     def owner_mail(self, provider, update=None):
         if provider not in {"gmail", "outlook"}:
@@ -368,7 +370,7 @@ class TeamStore:
                                              "credential_revision": credential_revision})
 
     def authenticate(self, username, password):
-        if type(username) is not str or len(username) > 64:
+        if type(username) is not str or len(username) > 254:
             raise TeamError("invalid_credentials")
         username = username.strip().lower()
         try: raw = _password_bytes(password)
@@ -416,10 +418,25 @@ class TeamStore:
             raise TeamError("invalid_team_request") from None
         return self._create_member(None, username, display_name, digest, verifier)
 
+    def signup(self, username, display_name, password):
+        # Email is only an unverified sign-in identifier. Never grant a role
+        # or group based on its domain or a matching email address.
+        email = text(username, 254).strip().lower()
+        if (not re.fullmatch(r"[a-z0-9_+.-]{1,64}@[a-z0-9-]+(?:[.][a-z0-9-]+)+", email)
+                or ".." in email or not isinstance(password, str)
+                or len(password) < 15 or not password.strip()):
+            raise TeamError("invalid_team_request")
+        try:
+            verifier = hash_password(password)
+        except (InvalidCredentials, ValueError):
+            raise TeamError("invalid_team_request") from None
+        return self._create_member(None, "guest-" + uuid.uuid4().hex, display_name,
+                                   verifier=verifier, email=email)
+
     def create_member(self, actor, username, display_name):
         return self._create_member(actor, username, display_name)
 
-    def _create_member(self, actor, username, display_name, digest=None, verifier=None):
+    def _create_member(self, actor, username, display_name, digest=None, verifier=None, *, email=None):
         if type(username) is not str:
             raise TeamError("invalid_team_request")
         username = username.strip().lower()
@@ -429,7 +446,7 @@ class TeamStore:
         if any(ord(character) < 32 for character in display_name):
             raise TeamError("invalid_team_request")
         # Authorize before spending KDF work; reauthorize before the write.
-        if digest is None:
+        if digest is None and email is None:
             if self.resolve(actor.get("id"), actor.get("credential_revision"))["role"] != "owner":
                 raise TeamError("team_owner_required")
             password = secrets.token_urlsafe(24)
@@ -441,20 +458,23 @@ class TeamStore:
                 if db.execute("DELETE FROM team_invites WHERE digest=? AND expires>?",
                               (digest, self.clock())).rowcount != 1:
                     raise TeamError("invalid_credentials")
-            elif self._principal(db, key, actor)["role"] != "owner":
+            elif email is None and self._principal(db, key, actor)["role"] != "owner":
                 raise TeamError("team_owner_required")
-            lookup = self._fingerprint(key, ["username", username])
+            lookup = self._fingerprint(key, ["username", email or username])
             if db.execute("SELECT 1 FROM users WHERE lookup=?", (lookup,)).fetchone(): raise TeamError("member_exists")
             if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] >= MAX_MEMBERS: raise TeamError("team_limit")
             uid, created = str(uuid.uuid4()), _timestamp(self.clock())
             nonce, body = self._seal(key, {"username": username, "display_name": display_name,
-                "password_hash": verifier, "workspace_only": digest is not None}, "user", uid, 1)
+                "password_hash": verifier, "workspace_only": digest is not None or email is not None,
+                "groups_only": email is not None}, "user", uid, 1)
             self._reserve(db, len(body))
             db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)", (uid, lookup, 1, created, nonce, body))
             mac = self._fingerprint(key, ["membership", WORKSPACE_ID, uid, 1])
             db.execute("INSERT INTO memberships (workspace,user_id,active,mac) VALUES (?,?,?,?)", (WORKSPACE_ID, uid, 1, mac))
             member, _ = self._member(db, key, db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
-            if digest is not None:
+            if email is not None:
+                self._insert_room(db, key, member, "My chat with REIGN", True)
+            if digest is not None or email is not None:
                 return self._principal(db, key, member)
             return {"member": member, "temporary_password": password}
 
@@ -504,22 +524,83 @@ class TeamStore:
             member, _ = self._member(db, key, row)
             return {"member": member}
 
-    def _room(self, db, key, room_id):
+    def _room_record(self, db, key, room_id):
         identifier(room_id)
         row = db.execute("SELECT * FROM rooms WHERE id=? AND workspace=?", (room_id, WORKSPACE_ID)).fetchone()
         if row is None: raise TeamError("team_not_found")
         value = self._open(key, row["nonce"], row["body"], "room", room_id, WORKSPACE_ID, row["created_by"], row["created"])
-        return {"id": room_id, "title": value["title"], "created_at": row["created"], "updated_at": row["updated"]}
+        return row, value
+
+    def _room(self, db, key, room_id, principal, *, browser=False):
+        row, value = self._room_record(db, key, room_id)
+        private = "participants" in value
+        if private:
+            if browser or principal["id"] not in value["participants"]:
+                raise TeamError("team_not_found")
+        elif principal.get("groups_only"):
+            raise TeamError("team_not_found")
+        room = {"id": room_id, "title": value["title"], "created_at": row["created"], "updated_at": row["updated"]}
+        if private:
+            room.update(private=True, can_invite=principal["id"] == row["created_by"],
+                        participants=value["participants"])
+        return room
 
     def overview(self, actor):
         with self._connection() as (db, key):
             me = self._principal(db, key, actor)
-            members = [{**owner_identity(), "active": True}]
+            rooms, peers = [], {me["id"]}
+            for row in db.execute("SELECT id FROM rooms WHERE workspace=? ORDER BY updated DESC,id LIMIT ?", (WORKSPACE_ID, MAX_ROOMS)):
+                try:
+                    room = self._room(db, key, row[0], me)
+                except TeamError as error:
+                    if error.code == "team_not_found": continue
+                    raise
+                rooms.append(room)
+                peers.update(room.get("participants", []))
+            members = []
+            if not me.get("groups_only") or OWNER_ID in peers:
+                members.append({**owner_identity(), "active": True})
             for row in db.execute("SELECT * FROM users ORDER BY created,id").fetchall():
                 member, _ = self._member(db, key, row)
+                if (me.get("groups_only") or member.get("groups_only")) and member["id"] not in peers:
+                    continue
                 if me["role"] == "owner" or member["active"]: members.append(member)
-            rooms = [self._room(db, key, row[0]) for row in db.execute("SELECT id FROM rooms WHERE workspace=? ORDER BY updated DESC,id LIMIT ?", (WORKSPACE_ID, MAX_ROOMS)).fetchall()]
             return {"workspace": {"id": WORKSPACE_ID, "name": WORKSPACE_NAME, "durable": self.durable}, "me": me, "members": members, "rooms": rooms}
+
+    def group_link(self, actor, room_id):
+        with self._connection() as (db, key):
+            principal = self._principal(db, key, actor)
+            room = self._room(db, key, room_id, principal)
+            if not room.get("can_invite"): raise TeamError("team_owner_required")
+            if len(room["participants"]) >= MAX_ROOM_PARTICIPANTS: raise TeamError("team_limit")
+            token = secrets.token_urlsafe(32)
+            db.execute("DELETE FROM group_links WHERE expires<=?", (self.clock(),))
+            if db.execute("SELECT count(*) FROM group_links WHERE room=?", (room_id,)).fetchone()[0] >= 16:
+                raise TeamError("team_limit")
+            digest = self._fingerprint(key, ["group", room_id, token])
+            db.execute("INSERT INTO group_links VALUES (?,?,?)", (digest, room_id, self.clock()+86400))
+            return {"token": room_id + "." + token}
+
+    def join_group(self, actor, token):
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f-]{36}[.][a-zA-Z0-9_-]{43}", token):
+            raise TeamError("invalid_team_request")
+        rid, secret = token.split(".")
+        with self._connection() as (db, key):
+            principal = self._principal(db, key, actor)
+            digest = self._fingerprint(key, ["group", rid, secret])
+            if db.execute("DELETE FROM group_links WHERE digest=? AND room=? AND expires>?",
+                          (digest, rid, self.clock())).rowcount != 1:
+                raise TeamError("team_not_found")
+            row, value = self._room_record(db, key, rid)
+            if "participants" not in value: raise TeamError("team_not_found")
+            if principal["id"] in value["participants"]: raise TeamError("member_exists")
+            if len(value["participants"]) >= MAX_ROOM_PARTICIPANTS: raise TeamError("team_limit")
+            value["participants"].append(principal["id"])
+            nonce, body = self._seal(key, value, "room", rid, WORKSPACE_ID, row["created_by"], row["created"])
+            self._reserve(db, len(body)-len(row["body"]))
+            db.execute("UPDATE rooms SET nonce=?, body=?, updated=? WHERE id=?",
+                       (nonce, body, _timestamp(self.clock()), rid))
+            return {"room": self._room(db, key, rid, principal)}
 
     def room_participants(self, actor, room_id, user_ids):
         """Resolve only nominated live-room users against current membership."""
@@ -528,9 +609,10 @@ class TeamStore:
         for user_id in user_ids:
             if user_id != OWNER_ID: identifier(user_id)
         with self._connection() as (db, key):
-            self._principal(db, key, actor); self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); room = self._room(db, key, room_id, principal)
             participants = {}
             for user_id in dict.fromkeys(user_ids):
+                if room.get("private") and user_id not in room["participants"]: continue
                 if user_id == OWNER_ID:
                     participants[user_id] = owner_identity()["display_name"]
                     continue
@@ -540,24 +622,32 @@ class TeamStore:
                 except TeamError as error:
                     if error.code == "team_identity_required": continue
                     raise
+                if member.get("groups_only") and not room.get("private"): continue
                 if member["active"]: participants[user_id] = member["display_name"]
             return participants
 
-    def create_room(self, actor, title):
+    def create_room(self, actor, title, private=False):
         title = text(title, 120).strip()
         with self._connection() as (db, key):
             principal = self._principal(db, key, actor)
-            if db.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] >= MAX_ROOMS: raise TeamError("team_limit")
-            rid, created = str(uuid.uuid4()), _timestamp(self.clock())
-            nonce, body = self._seal(key, {"title": title}, "room", rid, WORKSPACE_ID, principal["id"], created)
-            self._reserve(db, len(body))
-            db.execute("INSERT INTO rooms VALUES (?,?,?,?,?,?,?,?)", (rid, WORKSPACE_ID, principal["id"], created, created, 1, nonce, body))
-            return {"room": self._room(db, key, rid)}
+            return self._insert_room(db, key, principal, title, boolean(private) or principal.get("groups_only"))
+
+    def _insert_room(self, db, key, principal, title, private):
+        if db.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] >= MAX_ROOMS: raise TeamError("team_limit")
+        if principal.get("groups_only") and db.execute("SELECT COUNT(*) FROM rooms WHERE created_by=?", (principal["id"],)).fetchone()[0] >= 8:
+            raise TeamError("team_limit")
+        rid, created = str(uuid.uuid4()), _timestamp(self.clock())
+        value = {"title": title}
+        if private: value["participants"] = [principal["id"]]
+        nonce, body = self._seal(key, value, "room", rid, WORKSPACE_ID, principal["id"], created)
+        self._reserve(db, len(body))
+        db.execute("INSERT INTO rooms VALUES (?,?,?,?,?,?,?,?)", (rid, WORKSPACE_ID, principal["id"], created, created, 1, nonce, body))
+        return {"room": self._room(db, key, rid, principal)}
 
     def authorize_room(self, actor, room_id):
         with self._connection() as (db, key):
             principal = self._principal(db, key, actor)
-            return {"room": self._room(db, key, room_id), "me": principal}
+            return {"room": self._room(db, key, room_id, principal), "me": principal}
 
     def _browser_binding(self, db, key, room_id):
         row = db.execute("SELECT * FROM browser_bindings WHERE room=?", (room_id,)).fetchone()
@@ -567,14 +657,14 @@ class TeamStore:
 
     def browser_binding(self, actor, room_id):
         with self._connection() as (db, key):
-            self._principal(db, key, actor); self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); self._room(db, key, room_id, principal, browser=True)
             return self._browser_binding(db, key, room_id)
 
     def reserve_browser(self, actor, room_id, session_id):
         """Reserve a trusted server-generated session before any workflow call."""
         identifier(session_id)
         with self._connection() as (db, key):
-            principal = self._principal(db, key, actor); self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); self._room(db, key, room_id, principal, browser=True)
             prior = self._browser_binding(db, key, room_id)
             if prior and prior["status"] in {"opening", "active", "uncertain"}:
                 raise TeamError("team_browser_conflict")
@@ -593,7 +683,7 @@ class TeamStore:
         if status not in {"opening", "active", "uncertain", "expired", "closed"}:
             raise TeamError("invalid_team_request")
         with self._connection() as (db, key):
-            self._principal(db, key, actor); self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); self._room(db, key, room_id, principal, browser=True)
             prior = self._browser_binding(db, key, room_id)
             if not prior or prior["session_id"] != session_id:
                 raise TeamError("team_browser_conflict")
@@ -634,7 +724,7 @@ class TeamStore:
     def events(self, actor, room_id, after=None):
         if after is not None and (type(after) is not int or after < 0): raise TeamError("invalid_team_request")
         with self._connection() as (db, key):
-            self._principal(db, key, actor); room = self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); room = self._room(db, key, room_id, principal)
             if after is None:
                 rows = db.execute("SELECT * FROM events WHERE room=? ORDER BY seq DESC LIMIT 100", (room_id,)).fetchall()[::-1]
             else:
@@ -653,12 +743,12 @@ class TeamStore:
 
     def message_receipt(self, actor, room_id, data):
         with self._connection() as (db, key):
-            principal = self._principal(db, key, actor); self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); self._room(db, key, room_id, principal)
             return self._receipt(db, key, principal, room_id, data["client_message_id"], self._fingerprint(key, data))
 
     def append_message(self, actor, room_id, data):
         with self._connection() as (db, key):
-            principal = self._principal(db, key, actor); self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); self._room(db, key, room_id, principal)
             fingerprint = self._fingerprint(key, data)
             found = self._receipt(db, key, principal, room_id, data["client_message_id"], fingerprint)
             if found: return found
@@ -679,7 +769,7 @@ class TeamStore:
 
     def room_context(self, actor, room_id, run_id=None):
         with self._connection() as (db, key):
-            self._principal(db, key, actor); room = self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); room = self._room(db, key, room_id, principal)
             before = MAX_EVENTS + 1
             if run_id:
                 run = db.execute("SELECT trigger_seq FROM runs WHERE id=? AND room=? AND user_id=? AND status='running'", (run_id, room_id, actor["id"])).fetchone()
@@ -711,7 +801,7 @@ class TeamStore:
     def document(self, actor, room_id, document_id):
         identifier(document_id)
         with self._connection() as (db, key):
-            self._principal(db, key, actor); self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); self._room(db, key, room_id, principal)
             return {"document": self._document(db, key, room_id, document_id)}
 
     def _save_document(self, db, key, actor, room_id, title, content, client_id=None, document_id=None, expected_version=None):
@@ -744,12 +834,12 @@ class TeamStore:
 
     def save_document(self, actor, room_id, title, content, *, client_id=None, document_id=None, expected_version=None):
         with self._connection() as (db, key):
-            principal = self._principal(db, key, actor); self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); self._room(db, key, room_id, principal)
             return {"document": self._save_document(db, key, principal, room_id, title, content, client_id, document_id, expected_version)}
 
     def finish_run(self, actor, room_id, run_id, result):
         with self._connection() as (db, key):
-            self._principal(db, key, actor); self._room(db, key, room_id)
+            principal = self._principal(db, key, actor); self._room(db, key, room_id, principal)
             row = db.execute("SELECT status FROM runs WHERE id=? AND room=? AND user_id=?", (run_id, room_id, actor["id"])).fetchone()
             if row is None or row[0] != "running": raise TeamError("team_not_found")
             assistant = {"id": "reign", "display_name": "REIGN"}

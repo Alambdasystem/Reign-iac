@@ -462,6 +462,11 @@ async def join_page():
         **team_ax.NO_STORE, "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": team_ax.TEAM_CSP, "X-Frame-Options": "DENY"})
 
+@app.post("/signup")
+async def signup(request: Request):
+    return await _sign_in(request, registering=False, signup=True)
+
+
 @app.post("/join")
 async def register_member(request: Request):
     return await _sign_in(request, registering=True)
@@ -472,8 +477,8 @@ async def login(request: Request):
     return await _sign_in(request, registering=False)
 
 
-async def _sign_in(request: Request, *, registering: bool):
-    if registering or request.headers.get("origin") is not None:
+async def _sign_in(request: Request, *, registering: bool, signup=False):
+    if signup or registering or request.headers.get("origin") is not None:
         same_origin(request)
     state = request.app.state.auth
     reserved = False
@@ -494,14 +499,20 @@ async def _sign_in(request: Request, *, registering: bool):
         except (ValueError, UnicodeError):
             raise ax_auth.InvalidCredentials() from None
         fields = {"username", "password", "display_name", "token"} if registering else {"username", "password"}
-        if (not isinstance(data, dict) or set(data) - fields or (registering and set(data) != fields)
+        if signup: fields.add("display_name")
+        if (not isinstance(data, dict) or set(data) - fields or ((registering or signup) and set(data) != fields)
                 or "password" not in data):
             raise ax_auth.InvalidCredentials()
-        remote = team_ax.enabled() and ax_auth.employee_candidate(data.get("username", ""), data["password"])
+        username = data.get("username", "")
+        email = isinstance(username, str) and "@" in username and len(username) <= 254
+        if signup and (not email or not team_ax.enabled()):
+            raise ax_auth.InvalidCredentials()
+        remote = team_ax.enabled() and ((email and not registering) or ax_auth.employee_candidate(username, data["password"]))
         if registering and (not remote or not isinstance(data["token"], str) or
                             not ax_auth.TOKEN.fullmatch(data["token"])):
             raise ax_auth.InvalidCredentials()
         work = asyncio.create_task(
+            team.directory("/internal/team/signup", data) if signup else
             team.directory("/internal/team/register", data) if registering else
             team.authenticate(data.get("username", ""), data["password"]) if remote else
             asyncio.to_thread(ax_auth.authenticate, data.get("username", ""), data["password"]))
