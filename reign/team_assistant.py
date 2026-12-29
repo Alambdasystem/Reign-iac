@@ -229,7 +229,7 @@ class TeamAssistant:
 
     async def model_reply(self, settings, payload, actor, room_id):
         """Bounded room browser and skill calls, then one structured final reply."""
-        tools = self.browser.tool_specs() if self.browser is not None else []
+        tools = self.browser.tool_specs() if self.browser is not None and not actor.get("groups_only") else []
         if tools:
             payload["instructions"] += (
                 "\nThe available browser tools operate only this room's explicitly opened managed browser. "

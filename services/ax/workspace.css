@@ -127,3 +127,11 @@ body .alambda-connections .alambda-menu a:hover { background:var(--mint) }
   [data-view=admin] header { align-items:flex-start }
   [data-view=admin] .draft-row { flex-wrap:wrap }
 }
+
+#groupDialog {width:min(420px,92vw);border:1px solid #c7d8cd;border-radius:22px;padding:24px;color:#183729;background:white}
+#groupDialog::backdrop {background:#10292066}
+#groupDialog input {width:100%;padding:12px;border-radius:12px;border:1px solid #a6bcae}
+#groupBar small {display:block;white-space:normal;line-height:1.4;color:#486353;margin:6px 0}
+#groupBar button,#newGroup,#groupDialog button {border-radius:14px;background:#184938;color:white;border:0;padding:9px 12px;margin:4px 0;min-height:38px;font-size:13px}
+#groupBar #groupNew,#groupDialog #groupCancel {background:#e5f2e9;color:#174836}
+#groupBar[hidden],#groupDialog [hidden],#groupBar [hidden]{display:none!important}

@@ -32,7 +32,7 @@ def failure(status=503, detail="The team workspace is temporarily unavailable.")
 def employee_identity(value):
     try:
         data = value["identity"]
-        if not isinstance(data, dict) or type(data.get("workspace_only", False)) is not bool or set(data)-{"workspace_only"} != {
+        if not isinstance(data, dict) or type(data.get("workspace_only", False)) is not bool or set(data)-{"workspace_only", "groups_only"} != {
             "id", "username", "display_name", "role", "credential_revision"
         }:
             raise ValueError()
@@ -68,7 +68,7 @@ class TeamBridge:
                 timeout=10, follow_redirects=False)
         except (httpx.HTTPError, TimeoutError):
             raise failure() from None
-        if path == "/internal/team/register" and response.status_code in {409, 422, 429}:
+        if path in {"/internal/team/register", "/internal/team/signup"} and response.status_code in {409, 422, 429}:
             raise failure(response.status_code, "Check your account details or try a different username.")
         if response.status_code in {401, 403, 404}:
             raise ax_auth.InvalidCredentials()

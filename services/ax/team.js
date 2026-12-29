@@ -221,7 +221,7 @@ export function createTeamWorkspace(deps = {}) {
     for (const member of state.members) {
       if (member.active !== false) {
         const row = element('div', 'member-row'), text = element('div', 'member-text');
-        text.append(element('strong', '', member.display_name), element('small', '', member.role === 'owner' ? 'Workspace owner' : member.username));
+        text.append(element('strong', '', member.display_name), element('small', '', member.groups_only ? 'Unverified member' : member.role === 'owner' ? 'Workspace owner' : member.username));
         row.append(element('span', 'initials', initials(member.display_name)), text); $('memberList').append(row);
       }
       if (!owner()) continue;
@@ -333,9 +333,12 @@ export function createTeamWorkspace(deps = {}) {
     $('workspace').setAttribute('aria-busy', 'true');
     try {
       const profile = await request('/api/team');
+      let pendingInvite;
+      try { pendingInvite = win.sessionStorage.getItem('groupInvite'); } catch {}
       if (state.closed || state.accessLost) return;
       if (!profile.workspace?.id || !profile.me?.id) throw Error('The workspace profile could not be verified.');
       state.profile = profile; state.capabilities = profile.capabilities || {};
+      if ($('newRoomButton')) $('newRoomButton').hidden = !!profile.me.groups_only;
       if (profile.me.workspace_only) {
         for (const node of doc.querySelectorAll('a[href="/avatar-lab"],[data-provider-picker]')) node.hidden=true;
       }
@@ -349,6 +352,7 @@ export function createTeamWorkspace(deps = {}) {
       let remembered;
       try { remembered = win.sessionStorage.getItem('reign:team:last-room'); } catch {}
       const selected = state.rooms.find(room => room.id === state.roomId || room.id === remembered) || state.rooms[0];
+      if (pendingInvite) showGroup('join',pendingInvite);
       if (selected) await selectRoom(selected.id, {force: true});
       else { connection('Ready', 'connected'); $('roomEmpty').hidden = false; }
     } catch (error) {
@@ -403,6 +407,13 @@ export function createTeamWorkspace(deps = {}) {
       state.seq = 0; applyEvents(snapshot.events);
       if (!state.events.size && Number.isSafeInteger(snapshot.last_seq)) state.seq = snapshot.last_seq;
       $('roomTitle').textContent = snapshot.room.title;
+      if ($('groupBar')) {
+        $('groupBar').hidden = !snapshot.room.private;
+        $('groupInvite').hidden = !snapshot.room.can_invite;
+        $('groupAudio').hidden = !state.capabilities.speech;
+        $('groupHint').textContent = 'Saved · Invite only · Tap the mic or Ask REIGN. Everyone here sees replies.';
+        if(snapshot.room.private && state.capabilities.assistant) $('roomView').dispatchEvent?.(new Event('groupready'));
+      }
       $('roomSubtitle').textContent = 'A saved conversation, shared notes, and your team in one place.';
       $('roomEmpty').hidden = true; $('roomView').hidden = false;
       const composer = composers.get(roomId) || {};
@@ -412,7 +423,7 @@ export function createTeamWorkspace(deps = {}) {
       notice('messageStatus', outgoing.get(roomId) ? 'A previous send still needs confirmation. Retry it with the same message ID.' : '');
       renderEvents(true); renderDocuments(); restoreEditor(roomId);
       renderAssistant(snapshot.assistant); applyPresence(snapshot.presence || []);
-      sharedBrowser.setRoom({roomId, connectionId: state.connectionId, me: state.profile.me, enabled: state.capabilities.shared_browser === true});
+      sharedBrowser.setRoom({roomId, connectionId: state.connectionId, me: state.profile.me, enabled: !snapshot.room.private && state.capabilities.shared_browser === true});
       connection('Connected', 'connected'); refreshControls();
       try { win.sessionStorage.setItem('reign:team:last-room', roomId); } catch {}
       void heartbeat(roomId, generation); void pollRoom(roomId, generation);
@@ -1043,6 +1054,65 @@ export function createTeamWorkspace(deps = {}) {
     try { camera.dispose(); } catch {}
     try { layout?.destroy(); } catch {}
     for (const remove of listeners.splice(0)) remove();
+  }
+  function showGroup(mode, token) {
+    const dialog = $('groupDialog'), submit = $('groupSubmit'), name = $('groupName'), url = $('groupURL');
+    const rid = state.roomId;
+    const copy = mode === 'invite', joining = mode === 'join';
+    $('groupHeading').textContent = copy ? 'Invite to ' + state.room.title : joining ? 'Join this group?' : 'New private chat';
+    $('groupDetail').textContent = copy ? 'Anyone with this one-use link can see the entire chat and documents. Share privately. Expires in 24 hours.' :
+      joining ? 'You’re signed in as ' + state.profile.me.display_name + '. Group members will see your name and shared messages. Email identities are unverified.' :
+      'Only you and REIGN until you invite someone.';
+    name.hidden = copy || joining; name.required = !name.hidden; name.value = '';
+    url.hidden = true; url.value = ''; submit.disabled = false;
+    submit.textContent = copy ? 'Create link' : joining ? 'Join group' : 'Create chat';
+    $('groupStatus').textContent = '';
+    dialog.onclose = () => {url.value = ''; if(joining) win.sessionStorage.removeItem('groupInvite');};
+    $('groupCancel').onclick = () => dialog.close();
+    $('groupForm').onsubmit = async event => {
+      event.preventDefault();
+      if(submit.disabled) return;
+      submit.disabled = true;
+      try {
+        if(copy){
+          if(url.hidden){
+            const result = await request(roomPath(rid)+'/group-link','POST',{});
+            if(!dialog.open || dialog.dataset.version !== version) return;
+            url.value = win.location.origin + '/join#group=' + result.token;
+            url.hidden = false; submit.textContent = 'Copy link';
+            $('groupCancel').textContent = 'Done';
+          }else{
+            url.select();
+            await win.navigator.clipboard.writeText(url.value);
+            $('groupStatus').textContent = 'Copied. Send it privately to one person.';
+          }
+          return;
+        }
+        const result = joining ? await request('/api/team/join-group','POST',{token}) :
+          await request('/api/team/rooms','POST',{title:name.value.trim(),private:true});
+        if(joining) win.sessionStorage.removeItem('groupInvite');
+        dialog.close();
+        state.rooms.unshift(result.room); renderRooms();
+        await selectRoom(result.room.id);
+      }catch(error){
+        $('groupStatus').textContent = !url.hidden ? 'Select and copy the link above.' :
+          joining && error.status===404 ? 'This link expired or was used. Ask for a fresh link.' :
+          joining && error.status===409 ? 'You already belong to this chat.' : error.message;
+      }finally{submit.disabled = false;}
+    };
+    const version = dialog.dataset.version = uuid();
+    $('groupCancel').textContent = 'Cancel';
+    $('callspaceMenuPanel')?.close?.();
+    dialog.showModal();
+    if(!name.hidden) name.focus();
+  }
+  if($('newGroup')) {
+    $('newGroup').onclick = $('groupNew').onclick = () => showGroup('new');
+    $('groupInvite').onclick = () => showGroup('invite');
+    $('groupAudio').onclick = async () => {
+      await enableReignAudio();
+      $('groupAudio').textContent = state.audioEnabled ? 'Sound on' : 'Retry audio';
+    };
   }
   listen($('newRoomButton'), 'click', () => { $('roomCreateForm').hidden = false; $('roomTitleInput').focus(); });
   listen($('cancelRoomCreate'), 'click', () => { $('roomCreateForm').hidden = true; });

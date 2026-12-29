@@ -103,7 +103,7 @@ class TeamRuntime:
         await asyncio.to_thread(self.store.initialize)
 
     def capabilities(self, actor=None):
-        return {**self.features, "assistant": self.assistant is not None,
+        return {**self.features, **({"shared_browser": False} if actor and actor.get("groups_only") else {}), "assistant": self.assistant is not None,
                 "manage_members": bool(actor and actor["role"] == "owner"),
                 "relay_configured": False, "max_call_participants": MAX_CALL_CONNECTIONS}
 
@@ -405,6 +405,7 @@ def install(app, authorize):
     app.state.team_service_authorize = authorize
     app.add_exception_handler(TeamError, error_response)
 
+    @app.post("/internal/team/signup")
     @app.post("/internal/team/register")
     @app.post("/internal/team/authenticate")
     async def authenticate(request: Request):
@@ -412,9 +413,12 @@ def install(app, authorize):
         runtime.admit_login(); reserved = True
         try:
             registering = request.url.path == "/internal/team/register"
-            names = {"username", "password"} | ({"display_name", "token"} if registering else set())
+            signup = request.url.path == "/internal/team/signup"
+            names = {"username", "password"}
+            if registering: names.update({"display_name", "token"})
+            if signup: names.add("display_name")
             value = await body(request, names, names, 4096)
-            action = runtime.store.register if registering else runtime.store.authenticate
+            action = runtime.store.signup if signup else runtime.store.register if registering else runtime.store.authenticate
             work = asyncio.create_task(asyncio.to_thread(action, **value))
             try: identity = await asyncio.shield(work)
             except asyncio.CancelledError:
@@ -499,10 +503,21 @@ def install(app, authorize):
         runtime.revoke_member(user_id)
         return reply(result)
 
+    @app.post("/api/team/rooms/{room_id}/group-link")
+    async def group_link(room_id: str, request: Request):
+        actor = await require_actor(request)
+        return reply(await asyncio.to_thread(get_runtime(request).store.group_link, actor, room_id), 201)
+
+    @app.post("/api/team/join-group")
+    async def join_group(request: Request):
+        actor = await require_actor(request)
+        data = await body(request, {"token"}, {"token"}, 512)
+        return reply(await asyncio.to_thread(get_runtime(request).store.join_group, actor, data["token"]))
+
     @app.post("/api/team/rooms")
     async def create_room(request: Request):
-        actor = await require_actor(request); value = await body(request, {"title"}, {"title"}, 2048)
-        return reply(await asyncio.to_thread(get_runtime(request).store.create_room, actor, value["title"]), 201)
+        actor = await require_actor(request); value = await body(request, {"title","private"}, {"title"}, 2048)
+        return reply(await asyncio.to_thread(get_runtime(request).store.create_room, actor, value["title"], value.get("private", False)), 201)
 
     @app.get("/api/team/rooms/{room_id}")
     async def room(room_id: str, request: Request):

@@ -23,13 +23,14 @@
       <p class="storage-state" id="storageStatus">Connecting to your workspace…</p>
       <div class="section-heading"><h2>Saved rooms</h2><button id="newRoomButton" class="icon-button" type="button" aria-label="Create a room" disabled>＋</button></div>
       <form id="roomCreateForm" class="stack-form" hidden><label for="roomTitleInput">Room name</label><input id="roomTitleInput" maxlength="120" required placeholder="A place to work together"><div class="form-actions"><button type="submit">Create room</button><button id="cancelRoomCreate" type="button" class="quiet">Cancel</button></div><p id="roomCreateStatus" class="form-status" role="status"></p></form>
+      <button id="newGroup" type="button">＋ New private chat</button>
       <nav id="roomList" class="room-list" aria-label="Saved rooms"><p class="empty-note">Loading your rooms…</p></nav>
       <div class="section-heading team-heading"><h2>People</h2><button id="manageMembersButton" type="button" class="quiet" hidden>Manage</button></div>
       <div id="memberList" class="member-list"></div>
       <p class="sidebar-note">Room conversations and saved documents stay together. Joining a room leaves your microphone and camera off.</p>
     </aside>
     <section class="room-shell" aria-label="Room workspace">
-      <header class="room-header"><div><p class="eyebrow">SHARED SESSION</p><h2 id="roomTitle">Choose a room</h2><p id="roomSubtitle">Open a saved room or create a new one.</p></div><span class="connection-status" id="connectionStatus">Connecting</span></header>
+      <header class="room-header"><div><p class="eyebrow">SHARED SESSION</p><h2 id="roomTitle">Choose a room</h2><div id="groupBar" hidden><button id="groupInvite" type="button">Invite</button> <button id="groupAudio" type="button">Hear REIGN</button> <button id="groupNew" type="button">New chat</button><small id="groupHint"></small></div><p id="roomSubtitle">Open a saved room or create a new one.</p></div><span class="connection-status" id="connectionStatus">Connecting</span></header>
       <div id="roomEmpty" class="room-empty"><span aria-hidden="true">◇</span><h3>A place for your team’s next idea.</h3><p>Your saved rooms, conversations, and documents will appear here.</p></div>
       <div id="roomView" hidden>
         <section class="room-stage" aria-label="REIGN and team call">
@@ -65,5 +66,12 @@
   <dialog id="credentialDialog" class="app-dialog credential-dialog"><div class="dialog-heading"><h2>Login created</h2><button id="closeCredential" type="button" class="quiet">Done</button></div><p>Copy this login now. The generated password won’t be shown again.</p><label for="credentialUsername">Username</label><input id="credentialUsername" readonly autocomplete="off"><label for="credentialPassword">Temporary password</label><input id="credentialPassword" readonly autocomplete="off"><button id="copyCredential" type="button" class="primary">Copy login details</button><p id="credentialStatus" class="form-status" role="status"></p></dialog>
   <dialog id="cameraDialog" class="app-dialog camera-dialog"><div class="dialog-heading"><h2>Let REIGN see a view</h2><button id="closeCamera" type="button" class="quiet">Close</button></div><p>This is your private camera preview. It does not join a call or turn on your microphone. REIGN receives one still image only when you choose Describe.</p><video id="cameraPreview" class="camera-preview" autoplay muted playsinline aria-label="Your private camera preview"></video><p id="cameraStatus" class="form-status" role="status">The camera is off.</p><p id="cameraAvailability" class="subtle-note"></p><div class="camera-actions"><button id="describeCamera" type="button" class="primary" disabled>Describe what you see</button><button id="stopCamera" type="button" class="danger" disabled>Stop camera</button><button id="restartCamera" type="button" hidden>Start camera again</button></div></dialog>
   <dialog id="shareDialog" class="app-dialog"><div class="dialog-heading"><h2>Share a view with REIGN</h2><button id="closeShare" type="button" class="quiet">Cancel</button></div><p>Choose a currently shared camera or screen. You’ll review a single still image before attaching it to your next question.</p><label for="shareSource">Shared view</label><select id="shareSource"></select><button id="captureShare" type="button">Capture a still</button><img id="sharePreview" class="share-preview" alt="Still image to share with REIGN" hidden><p id="shareStatus" class="form-status" role="status"></p><button id="confirmShare" type="button" class="primary" disabled>Attach this image</button></dialog>
+<dialog id="groupDialog" aria-labelledby="groupHeading">
+<form id="groupForm"><h2 id="groupHeading"></h2><p id="groupDetail"></p>
+<input id="groupName" aria-label="Chat name" placeholder="Chat name" maxlength="120" hidden>
+<input id="groupURL" aria-label="One-use link" readonly hidden>
+<p role="status" id="groupStatus"></p>
+<button type="submit" id="groupSubmit"></button>
+<button type="button" id="groupCancel">Cancel</button></form></dialog>
 </body>
 </html>
