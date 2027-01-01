@@ -204,11 +204,12 @@ test('a second expression starts at its sentence audio cue and both buffers comp
   const second = {text: 'A concerned sentence.', expression: 'concerned', audio_id: '123e4567-e89b-42d3-a456-426614174001'};
   const play = h.player.play('room', {data: {speech_status: 'ready', segments: [event.data.segments[0], second]}});
   await flush(); assert.equal(h.calls.length, 2, 'the next clip loads before this clip ends');
-  assert.equal(h.sources.length, 1, 'prefetching cannot start the next audio early'); h.advance(400);
+  assert.equal(h.sources.length, 2);
+  assert.equal(h.sources[1].startTime, h.sources[0].startTime + h.sources[0].buffer.duration); h.advance(400);
   assert.equal(h.canvas.dataset.expression, 'warm');
   h.advance(650); await flush();
   assert.equal(h.sources.length, 2);
-  assert.equal(h.canvas.dataset.expression, 'warm', 'fetching the next sentence does not select its expression early');
+  assert.equal(h.canvas.dataset.expression, 'concerned', 'the output clock crossed the boundary');
   h.advance(50);
   assert.equal(h.canvas.dataset.expression, 'concerned'); assert.equal(h.canvas.dataset.segment, '2');
   h.advance(1100); await play;
@@ -223,12 +224,12 @@ test('progressive replies hold only one future clip and abort its fetch when the
     {...event.data.segments[0], audio_id: '123e4567-e89b-42d3-a456-426614174001'},
     {...event.data.segments[0], audio_id: '123e4567-e89b-42d3-a456-426614174002'}];
   const play = h.player.play('room', {data: {speech_status: 'streaming', segments}}); await flush();
-  assert.equal(h.calls.length, 2); assert.equal(h.sources.length, 1);
+  assert.equal(h.calls.length, 2); assert.equal(h.sources.length, 2);
   assert.equal(h.calls[1][3].timeout, 45000, 'a later clip may still be generating');
   h.advance(400); assert.equal(h.calls.length, 2);
-  h.advance(650); await flush(); assert.equal(h.calls.length, 3); assert.equal(h.sources.length, 2);
-  h.player.stop(); await play; assert.equal(h.calls[2][3].signal.aborted, true);
-  assert.equal(h.sources.length, 2); assert.equal(h.canvas.dataset.speaking, 'false'); h.player.destroy();
+  h.advance(650); await flush(); assert.equal(h.calls.length, 3); assert.equal(h.sources.length, 3);
+  h.player.stop(); await play; assert.ok(h.sources.slice(1).every(s => s.stopped && s.disconnected)); assert.equal(h.calls[2][3].signal.aborted, true);
+  assert.equal(h.sources.length, 3); assert.equal(h.canvas.dataset.speaking, 'false'); h.player.destroy();
 });
 
 test('a later clip failure stops the face and retries only unheard speech without replaying a room action', async () => {
@@ -271,10 +272,10 @@ test('a long suspension does not consume the bounded output-tail drain interval'
   const next = {...event.data.segments[0], expression: 'concerned', audio_id: '123e4567-e89b-42d3-a456-426614174001'};
   const play = h.player.play('room', {data: {speech_status: 'ready', segments: [event.data.segments[0], next]}});
   await flush(); h.advance(1050); await flush();
-  assert.equal(h.sources[0].ended, true); assert.equal(h.sources.length, 1);
+  assert.equal(h.sources[0].ended, true); assert.equal(h.sources.length, 2); assert.equal(h.sources[0].disconnected, false);
   await h.contexts[0].suspend(); h.advance(5000);
   await h.player.unlock(); await flush();
-  assert.equal(h.sources.length, 1, 'resume must preserve the still-unheard tail rather than expire it with wall time');
+  assert.equal(h.sources[0].disconnected, false, 'resume must preserve the still-unheard tail rather than expire it with wall time');
   h.advance(250); await flush();
   assert.equal(h.sources.length, 2);
   h.player.stop(); await play; h.player.destroy();
@@ -322,4 +323,40 @@ test('native speech or user interruption cancels competing cached audio and fenc
   h.player.startLivePlayback();
   assert.equal(h.canvas.dataset.speaking, 'false'); assert.equal(h.canvas.dataset.mouth, '0.000');
   assert.equal(h.canvas.dataset.expression, 'neutral'); h.player.destroy();
+});
+
+for (const latency of [0, 80, 200]) {
+  test('four sentences remain contiguous with ' + latency + ' ms device delay and late callbacks', async () => {
+    const h = harness({outputLatency: latency / 1000});
+    await h.player.unlock();
+    const segments = Array.from({length: 4}, (_, i) => ({
+      ...event.data.segments[0], audio_id: event.data.segments[0].audio_id.slice(0, -1) + i
+    }));
+    const job = h.player.play('room', {data: {segments}});
+    await flush();
+    assert.equal(h.sources.length, 2);
+    await h.player.play('room', {data: {text: 'Text only'}});
+    for (let i = 0; i < 4; i++) {
+      h.advance(i ? 1000 : 1150 + latency);
+      await flush();
+      assert.equal(h.sources.length, Math.min(i + 3, 4));
+      assert.equal(h.sources[i].stopped, false);
+      assert.ok(Math.abs(h.sources[i].startTime - h.sources[0].startTime - i) < 1e-6);
+    }
+    await job;
+    assert.equal(h.statuses.filter(s => s.state === 'buffering').length, 1);
+    assert.equal(h.statuses.at(-1).state, 'ready');
+    h.player.destroy();
+  });
+}
+
+test('leaving during the device output tail cancels the scheduled continuation', async () => {
+  const h = harness({outputLatency: .2});
+  await h.player.unlock();
+  const job = h.player.play('room', {data: {segments: Array(4).fill(event.data.segments[0])}});
+  await flush(); h.advance(1050);
+  h.player.stop(); await job; h.advance(3000);
+  assert.equal(h.sources.length, 2);
+  assert.ok(h.sources.every(s => s.disconnected && s.stopped));
+  h.player.destroy();
 });

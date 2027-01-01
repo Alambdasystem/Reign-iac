@@ -128,13 +128,14 @@ AUDIO_OBSERVER = r"""(() => {
   }
   const samples = new Float32Array(256);
   function observe() {
-    const entry = probe.sources.at(-1), canvas = document.querySelector('#reignAvatar');
+    const entry = probe.sources.findLast(item => item.start !== null &&
+      item.context.currentTime >= item.start), canvas = document.querySelector('#reignAvatar');
     if (entry && entry.start !== null && canvas && probe.frames.length < 2400) {
       entry.meter.getFloatTimeDomainData(samples);
       const timestamp = entry.context.getOutputTimestamp?.();
       const output = timestamp?.contextTime > 0 ? timestamp.contextTime :
         Math.max(0, entry.context.currentTime - (entry.context.outputLatency || 0));
-      probe.frames.push({source: probe.sources.length - 1, at: performance.now(),
+      probe.frames.push({source: probe.sources.indexOf(entry), at: performance.now(),
         time: output - entry.start, contextTime: entry.context.currentTime,
         state: entry.context.state, ended: entry.ended,
         rms: Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length),
@@ -309,7 +310,7 @@ async def simulated_team_speech_ui(browser, storage_state, origin, evidence):
             'The next spoken sentence was not prefetched while the first played'
         sentence_gap = (observed['sources'][1]['start'] - observed['sources'][0]['start'] -
                         observed['sources'][0]['duration'])
-        assert 0 <= sentence_gap < .35, 'Synthetic sentence playback inserted an avoidable gap'
+        assert abs(sentence_gap) < .001, 'Synthetic sentence playback inserted an avoidable gap'
         timing = []
         for index, expression in enumerate(['warm', 'concerned']):
             frames = [frame for frame in observed['frames'] if frame['source'] == index and not frame['ended']]
@@ -332,7 +333,7 @@ async def simulated_team_speech_ui(browser, storage_state, origin, evidence):
         # recover from the visible audio control without replaying old replies.
         await (await callspace_control(page, '#messageInput')).fill('Synthetic suspension and room-change check.')
         await callspace_click(page, '#askReign')
-        await page.wait_for_function("""() => __speechOutput.sources.length === 3 &&
+        await page.wait_for_function("""() => __speechOutput.sources.length >= 3 &&
             Number(document.querySelector('#reignAvatar').dataset.mouth) > .15""")
         await page.evaluate('__speechOutput.contexts[0].suspend()')
         await page.wait_for_function("""() => document.querySelector('#reignAvatar').dataset.speaking === 'false' &&

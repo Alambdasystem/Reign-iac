@@ -21,15 +21,8 @@ jobs:
       - name: Install application and test dependencies
         run: pip install -r services/core/requirements.txt -r services/computer/requirements.txt -r services/ax/requirements.txt Pillow==13.0.0
       - run: python -m compileall -q reign scripts tests
-      - run: python -m unittest discover -s tests -v
-      - name: Voice controller lifecycle and delegation (simulated media/provider)
-        run: |
-          node --check services/ax/voice.js
-          node --test tests/voice_controller.test.js tests/live_chat_recovery.test.js
-      - name: Portrait model controls, motion interpolation and worker lifecycle
-        run: node --test tests/portrait_engine.test.mjs tests/portrait_motion.test.mjs
-      - name: Shared workspace and media lifecycle
-        run: node --test tests/team_*.test.mjs
+      - name: Application component suite
+        run: python scripts/check_components.py
   postgres-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
