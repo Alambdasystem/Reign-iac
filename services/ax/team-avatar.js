@@ -33,7 +33,7 @@ export function pcmEnvelope(buffer) {
 
 export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
   let ready = false, dead = false, unlocked = false, revision = 0, pending = null;
-  let audioContext = null, source = null, clip = null, finishAudio = null, drainTimer = null, playbackTimer = null, requestAbort = null;
+  let audioContext = null, clip = null, queued = null, drainTimer = null, playbackTimer = null, requestAbort = null;
   let speaking = false, loadingAudio = false;
   let livePlayback = null;
   const resumeWaiters = new Set();
@@ -69,9 +69,14 @@ export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
   function endAudio() {
     if (drainTimer !== null) clearTimeout(drainTimer); drainTimer = null;
     if (playbackTimer !== null) clearTimeout(playbackTimer); playbackTimer = null;
-    const retired = source; source = null; clip = null;
-    if (retired) { retired.onended = null; try { retired.stop(); } catch {} retired.disconnect(); }
-    if (finishAudio) { const finish = finishAudio; finishAudio = null; finish(); }
+    for (const item of [clip, queued]) {
+      if (!item) continue;
+      item.source.onended = null;
+      try { item.source.stop(); } catch {}
+      item.source.disconnect();
+      item.resolve();
+    }
+    clip = queued = null;
     speaking = false; portrait.setPlaybackState({active: false});
   }
   function stop() {
@@ -98,10 +103,23 @@ export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
   function endLivePlayback() { if (livePlayback) stop(); }
   function finishWhenHeard() {
     if (drainTimer !== null) clearTimeout(drainTimer); drainTimer = null;
-    if (!clip?.ended || !finishAudio || audioContext?.state !== 'running') return;
-    if (audioOutputTime(audioContext) >= clip.start + clip.duration - .003 || performance.now() - clip.endedAt > 1500) {
-      const finish = finishAudio; finishAudio = null; finish();
-    } else drainTimer = setTimeout(finishWhenHeard, 20);
+    if (!clip?.ended || audioContext?.state !== 'running') return;
+    if (audioOutputTime(audioContext) < clip.start + clip.duration &&
+        performance.now() - clip.endedAt < 1500) {
+      drainTimer = setTimeout(finishWhenHeard, 10);
+      return;
+    }
+    const previous = clip;
+    previous.source.onended = null;
+    previous.source.disconnect();
+    clip = queued; queued = null; speaking = false;
+    previous.resolve();
+    if (clip) {
+      tickPlayback();
+      if (clip.ended) finishWhenHeard();
+    } else {
+      portrait.setPlaybackState({active: false});
+    }
   }
   function tickPlayback() {
     if (playbackTimer !== null) clearTimeout(playbackTimer); playbackTimer = null;
@@ -171,15 +189,16 @@ export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
   }
   async function play(roomId, event) {
     if (dead) return;
-    stop();
     const data = event?.data || {};
     let segments = Array.isArray(data.segments) ? data.segments.slice(0, 4) : [];
     if (!segments.length && data.audio_id) segments = [{audio_id: data.audio_id, text: data.text, expression: 'neutral', annotated: false}];
     if (!segments.some(segment => segment.audio_id)) {
+      if (clip || pending || loadingAudio || livePlayback) return;
       status(data.speech_status === 'unavailable' ? 'error' : 'ready', data.speech_status === 'unavailable'
         ? 'The reply is saved, but speech could not be generated.' : 'REIGN replied in the conversation.');
       return;
     }
+    stop();
     if (!unlocked || !audioContext || audioContext.state !== 'running') {
       pending = {roomId, event}; status('paused', 'Tap Enable REIGN audio to hear this reply.'); return;
     }
@@ -197,46 +216,43 @@ export function createTeamAvatar({canvas, api, onStatus = () => {}}) {
       if (dead || current !== revision) return null;
       return {buffer, envelope: pcmEnvelope(buffer)};
     };
-    // One bounded lookahead removes download/decode gaps between sentences.
-    // Capture rejection immediately even if this turn is cancelled before its
-    // pending clip is consumed; no stale fetch may create a playback source.
-    const prepare = segment => load(segment).then(value => ({value}), error => ({error}));
-    let prepared = prepare(segments[0]);
+    // Schedule one buffer ahead on the audio clock. Device latency affects
+    // the face and completion notifications, never the next source's start.
     status('buffering', 'Preparing REIGN’s voice…');
     try {
       for (; index < segments.length; index++) {
+        if (queued) await clip.done;
+        if (dead || current !== revision) return;
         const segment = segments[index];
+        if (index && !clip) status('buffering', 'Preparing REIGN’s next sentence…');
+        const decoded = await load(segment);
         if (dead || current !== revision) return;
-        if (index > 0) status('buffering', 'Preparing REIGN’s next sentence…');
-        const result = await prepared;
-        if (dead || current !== revision) return;
-        if (result.error) throw result.error;
-        prepared = index + 1 < segments.length ? prepare(segments[index + 1]) : null;
-        if (!result.value) continue;
-        const {buffer, envelope} = result.value;
-        if (!await waitUntilRunning(current)) return;
-        source = audioContext.createBufferSource(); source.buffer = buffer;
-        source.connect(audioContext.destination);
-        // The output clock, mouth and cue share one scheduled audio origin.
-        const start = audioContext.currentTime + .02;
+        if (!decoded) continue;
+        if (!await waitUntilRunning(current) || current !== revision) return;
+        const {buffer, envelope} = decoded;
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(context.destination);
+        const start = Math.max(context.currentTime + .02, clip ? clip.start + clip.duration : 0);
         const annotated = segment.annotated !== false && ['neutral', 'warm', 'thoughtful', 'concerned'].includes(segment.expression);
-        clip = {start, duration: buffer.duration, position: audioOutputTime(audioContext), envelope,
+        const item = {source, start, duration: buffer.duration, position: audioOutputTime(context), envelope,
           expression: annotated ? segment.expression : 'neutral', expressionSource: annotated ? 'response-segment' : 'neutral',
           text: segment.text, phrase: phraseCue(segment.text,segment.expression), segment: index + 1, ended: false};
-        await new Promise(resolve => {
-          finishAudio = resolve;
-          source.onended = () => {
-            if (!clip || current !== revision || dead) return;
-            clip.ended = true; clip.endedAt = performance.now(); finishWhenHeard();
-          };
-          source.start(start);
-          tickPlayback();
-        });
-        if (dead || current !== revision) return;
-        endAudio();
+        item.done = new Promise(resolve => { item.resolve = resolve; });
+        source.onended = () => {
+          if (current !== revision || dead) return;
+          item.ended = true; item.endedAt = performance.now(); finishWhenHeard();
+        };
+        try { source.start(start); }
+        catch (error) { source.disconnect(); throw error; }
+        if (clip) queued = item;
+        else { clip = item; tickPlayback(); }
       }
-      if (current === revision) { portrait.stop(); status('ready', 'REIGN is ready.'); }
+      while (current === revision && clip) await clip.done;
+      if (current === revision) { endAudio(); portrait.stop(); status('ready', 'REIGN is ready.'); }
     } catch {
+      // A failed prefetch must never cut off the sentence already playing.
+      if (current === revision && clip) await clip.done;
       if (!dead && current === revision) {
         endAudio(); portrait.stop();
         pending = {roomId, event: {data: {...data, segments: segments.slice(index)}}};

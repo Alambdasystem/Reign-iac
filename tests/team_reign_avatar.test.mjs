@@ -320,7 +320,10 @@ test('the 3D renderer anchors profile detail to the mesh and shades dental geome
   assert.match(source, /rig-side-references\.webp/);
   assert.match(source, /texture2D\(profiles,hairUV\)/);
   assert.match(source, /hairMap = vec3\(lateral/);
-  assert.match(source, /vec3\(\.83,\.775,\.69\)/, 'teeth use shaded ivory enamel');
+  assert.match(source, /skinUV = vec2\(arch,h\)/, 'preserve arch distance and height for dental shading');
+  assert.match(source, /p\.z -= [\d.]+\+[\d.]+\*arch\*arch/, 'outer teeth recede along the arch');
+  assert.match(source, /vec3 enamel = mix\(vec3\(.+?,vec3\(.+?,edge\)/, 'warm reflected lip light fades into enamel');
+  assert.match(source, /shade\*\(enamel\*/, 'corners receive less light');
 });
 
 test('phrase accents use only the opening cue and settle without repeated gestures', async () => {

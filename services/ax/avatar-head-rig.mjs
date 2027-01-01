@@ -307,8 +307,18 @@ void main() {
   vec2 orbit = vec2((abs(uv.x-.504)-.101)/.069,(uv.y-.40)/.055);
   p.z += front*.021*exp(-dot(orbit,orbit));
   if (material > 1.5 && material < 2.5) {
-    p.x = .009+(p.x-.009)*1.29;
-    p.y = -.119+(p.y+.119)*1.6;
+    // Broaden the contact surfaces while keeping the incisal edges rounded.
+    float x = abs(point.x-.009);
+    float center = x < .0129 ? .0066 : (x < .02325 ? .018 : .0278);
+    float radius = center < .01 ? .006 : (center < .02 ? .0049 : .0044);
+    float u = (x-center)/radius;
+    float h = (point.y+.119-.055*x)/(.0051-.062*max(0.,center-.0066));
+    float contact = sign(u)*pow(abs(u),.74);
+    float arch = (center+contact*radius*1.075)*1.58;
+    p.x = .009+sign(point.x-.009)*arch;
+    p.y = -.1192+.055*arch + .0082*sign(h)*pow(abs(h),.67);
+    p.z -= .002+2.2*arch*arch;
+    skinUV = vec2(arch,h);
   }
   // Project neutral vertices into the two measured reference cameras.
   // Keep the UV anchored when the mouth, eyelids and expressions move.
@@ -443,7 +453,7 @@ void main() {
   }
   if (part == 1.) {
     float depth = smoothstep(.06,.88,skinUV.x);
-    gl_FragColor = vec4(mix(vec3(.28,.105,.122),vec3(.080,.027,.035),depth),1.);
+    gl_FragColor = vec4(mix(vec3(.28,.105,.122),vec3(.141,.047,.059),depth),1.);
     return;
   }
   if (part == 3.) {
@@ -454,8 +464,11 @@ void main() {
   if (part == 2.) {
     float curve = max(0.,dot(normal,normalize(vec3(-.27,.5,.78))));
     float highlight = pow(max(0.,dot(normal,normalize(vec3(-.18,.34,.92)))),16.);
-    vec3 enamel = vec3(.83,.775,.69) * (.48 + .29*curve);
-    gl_FragColor = vec4(enamel + vec3(.048,.040,.027)*highlight,1.);
+    // Warm reflected light from the lips, softer near the corners.
+    float shade = 1.-.40*smoothstep(.008,.050,skinUV.x);
+    float edge = 1.-smoothstep(-.95,.60,skinUV.y);
+    vec3 enamel = mix(vec3(.47,.317,.26),vec3(.81,.746,.664),edge);
+    gl_FragColor = vec4(shade*(enamel*(.68+.17*curve)+vec3(.028,.023,.018)*highlight),1.);
     return;
   }
   if (part == 6.) {
